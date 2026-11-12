@@ -6,8 +6,13 @@
 #include "MockEventQueue.h"
 #include "common/Settings.h"
 #include "deskflow/FileTransferBridge.h"
+#include "deskflow/ipc/CoreIpcServer.h"
 
+#include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QEvent>
+#include <QUuid>
+#include <utility>
 
 #ifdef Q_OS_WIN
 #define WIN32_LEAN_AND_MEAN
@@ -18,6 +23,35 @@ using namespace deskflow;
 using namespace deskflow::fileagent;
 
 namespace {
+// Observe actual queued UI notifications without opening the running core's
+// named pipe. The individual tests flush constructor/availability messages
+// before checking image-result notifications.
+class IpcNotificationCounter : public QObject
+{
+public:
+  int take(QObject *ipc)
+  {
+    QCoreApplication::sendPostedEvents(ipc, QEvent::MetaCall);
+    return std::exchange(count, 0);
+  }
+
+protected:
+  bool eventFilter(QObject *, QEvent *event) override
+  {
+    if (event->type() == QEvent::MetaCall)
+      ++count;
+    return false;
+  }
+
+private:
+  int count = 0;
+};
+
+QJsonObject imageStatus(const QString &id)
+{
+  return {{QStringLiteral("id"), QStringLiteral("image-") + id}, {QStringLiteral("kind"), QStringLiteral("image")}};
+}
+
 class RecoveryEventQueue : public MockEventQueue
 {
 public:
@@ -273,6 +307,182 @@ void FileAgentRecoveryTests::disabledSharingStopsRetry()
   QVERIFY(remainsStopped);
 #else
   QSKIP("Windows agent recovery");
+#endif
+}
+
+void FileAgentRecoveryTests::imageResultsIgnoreOldAndDuplicateReplies()
+{
+#ifdef Q_OS_WIN
+  core::ipc::CoreIpcServer ipc(nullptr); // Never listen on the real core pipe.
+  IpcNotificationCounter notifications;
+  ipc.installEventFilter(&notifications);
+  RecoveryEventQueue events;
+  FileTransferBridge bridge(&events, nullptr, [](const auto &, bool) { return true; });
+  AgentPipes pipes;
+  QVERIFY(pipes.core);
+  bridge.m_system = true;
+  bridge.m_agent = std::move(pipes.core);
+  bridge.m_agentReady = true;
+  bridge.m_negotiated = true;
+  const auto oldId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+  const auto newId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+  const auto nativeSequence = FileTransferBridge::clipboardSequence(); // Read-only.
+  if (!nativeSequence)
+    QSKIP("No native clipboard sequence is available");
+  QVERIFY(FileTransferBridge::prepareClipboardImage(imageStatus(oldId)));
+  QVERIFY(FileTransferBridge::prepareClipboardImage(imageStatus(newId)));
+  QCOMPARE(bridge.m_imageStatus, imageStatus(newId));
+  notifications.take(&ipc);
+  bridge.imageResult(oldId, nativeSequence, QStringLiteral("ready"), {});
+  QCOMPARE(bridge.m_imageStatus, imageStatus(newId));
+  QCOMPARE(notifications.take(&ipc), 0);
+
+  // Exercise the real anonymous pipe, protocol decoder and pumpAgent branch;
+  // the fake agent never reads or writes the native clipboard.
+  Message ready{Type::ImageResult};
+  ready.id = newId;
+  ready.sequence = nativeSequence;
+  ready.text = QStringLiteral("ready");
+  const auto wire = encode(ready);
+  QVERIFY(!wire.isEmpty());
+  DWORD written = 0;
+  QVERIFY(WriteFile(pipes.agentOutput, wire.constData(), DWORD(wire.size()), &written, nullptr));
+  QCOMPARE(written, DWORD(wire.size()));
+  QTRY_VERIFY_WITH_TIMEOUT(
+      ([&] {
+        bridge.pumpAgent();
+        return bridge.m_imageStatus.isEmpty();
+      })(),
+      1000
+  );
+  if (FileTransferBridge::clipboardSequence() != nativeSequence)
+    QSKIP("The user's clipboard changed during this read-only sequence check");
+  QCOMPARE(notifications.take(&ipc), 1);
+  bridge.imageResult(newId, nativeSequence, QStringLiteral("ready"), {});
+  QCOMPARE(notifications.take(&ipc), 0); // Duplicate success cannot refresh green.
+#else
+  QSKIP("Windows image agent integration");
+#endif
+}
+
+void FileAgentRecoveryTests::imageResultsRequireCurrentClipboard()
+{
+#ifdef Q_OS_WIN
+  core::ipc::CoreIpcServer ipc(nullptr);
+  IpcNotificationCounter notifications;
+  ipc.installEventFilter(&notifications);
+  RecoveryEventQueue events;
+  FileTransferBridge bridge(&events, nullptr, [](const auto &, bool) { return true; });
+  AgentPipes pipes;
+  QVERIFY(pipes.core);
+  bridge.m_system = true;
+  bridge.m_agent = std::move(pipes.core);
+  bridge.m_agentReady = true;
+  bridge.m_negotiated = true;
+  const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+  QVERIFY(FileTransferBridge::prepareClipboardImage(imageStatus(id)));
+  QCOMPARE(bridge.m_imageStatus, imageStatus(id));
+  notifications.take(&ipc);
+  const auto current = FileTransferBridge::clipboardSequence();
+  const auto stale = current == 1 ? quint32(2) : quint32(1);
+  bridge.imageResult(id, stale, QStringLiteral("ready"), {});
+  QVERIFY(bridge.m_imageStatus.isEmpty());
+  // Terminate the old spinner as cancelled; never announce stale readiness.
+  QCOMPARE(notifications.take(&ipc), 1);
+  bridge.imageResult(id, current, QStringLiteral("ready"), {});
+  QCOMPARE(notifications.take(&ipc), 0);
+#else
+  QSKIP("Windows image agent integration");
+#endif
+}
+
+void FileAgentRecoveryTests::newerImageOnAnotherBridgeRevokesOldResult()
+{
+#ifdef Q_OS_WIN
+  core::ipc::CoreIpcServer ipc(nullptr);
+  IpcNotificationCounter notifications;
+  ipc.installEventFilter(&notifications);
+  RecoveryEventQueue events;
+  FileTransferBridge oldBridge(&events, nullptr, [](const auto &, bool) { return true; });
+  FileTransferBridge newBridge(&events, nullptr, [](const auto &, bool) { return true; });
+  AgentPipes oldPipes, newPipes;
+  QVERIFY(oldPipes.core && newPipes.core);
+  oldBridge.m_system = newBridge.m_system = true;
+  oldBridge.m_agent = std::move(oldPipes.core);
+  newBridge.m_agent = std::move(newPipes.core);
+  oldBridge.m_agentReady = newBridge.m_agentReady = true;
+  oldBridge.m_negotiated = newBridge.m_negotiated = true;
+  const auto oldId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+  const auto newId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+  QVERIFY(FileTransferBridge::prepareClipboardImage(imageStatus(oldId)));
+  QCOMPARE(oldBridge.m_imageStatus, imageStatus(oldId));
+  // Make the next publication choose the replacement bridge without first
+  // cancelling the old request, modelling a queued reply from an older peer.
+  oldBridge.m_negotiated = false;
+  QVERIFY(FileTransferBridge::prepareClipboardImage(imageStatus(newId)));
+  QCOMPARE(newBridge.m_imageStatus, imageStatus(newId));
+  notifications.take(&ipc);
+  oldBridge.imageResult(oldId, FileTransferBridge::clipboardSequence(), QStringLiteral("ready"), {});
+  QVERIFY(oldBridge.m_imageStatus.isEmpty());
+  QCOMPARE(newBridge.m_imageStatus, imageStatus(newId));
+  QCOMPARE(notifications.take(&ipc), 0);
+#else
+  QSKIP("Windows image agent integration");
+#endif
+}
+
+void FileAgentRecoveryTests::imageCancellationRevokesLateSuccess_data()
+{
+  QTest::addColumn<QString>("reason");
+  QTest::newRow("agent-failure") << QStringLiteral("agent-failure");
+  QTest::newRow("disconnect") << QStringLiteral("disconnect");
+  QTest::newRow("user-cancel") << QStringLiteral("user-cancel");
+  QTest::newRow("sharing-disabled") << QStringLiteral("sharing-disabled");
+  QTest::newRow("new-copy") << QStringLiteral("new-copy");
+}
+
+void FileAgentRecoveryTests::imageCancellationRevokesLateSuccess()
+{
+#ifdef Q_OS_WIN
+  QFETCH(QString, reason);
+  core::ipc::CoreIpcServer ipc(nullptr);
+  IpcNotificationCounter notifications;
+  ipc.installEventFilter(&notifications);
+  RecoveryEventQueue events;
+  FileTransferBridge bridge(&events, nullptr, [](const auto &, bool) { return true; });
+  AgentPipes pipes;
+  QVERIFY(pipes.core);
+  bridge.m_system = true;
+  bridge.m_agent = std::move(pipes.core);
+  bridge.m_agentReady = true;
+  bridge.m_negotiated = true;
+  const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+  QVERIFY(FileTransferBridge::prepareClipboardImage(imageStatus(id)));
+  QCOMPARE(bridge.m_imageStatus, imageStatus(id));
+  notifications.take(&ipc);
+  if (reason == QStringLiteral("agent-failure")) {
+    bridge.m_agent->stop();
+    bridge.pumpAgent();
+  } else if (reason == QStringLiteral("disconnect")) {
+    bridge.setNegotiated(false);
+  } else if (reason == QStringLiteral("user-cancel")) {
+    FileTransferBridge::requestCancelAll();
+    bridge.tick();
+  } else if (reason == QStringLiteral("new-copy")) {
+    bridge.m_clipboardSequence = FileTransferBridge::clipboardSequence() + 1;
+    bridge.sourceClipboardChanged();
+  } else {
+    Settings::setValue(Settings::Core::FileTransferEnabled, false);
+    bridge.pumpAgent();
+    Settings::setValue(Settings::Core::FileTransferEnabled, true);
+  }
+  QVERIFY(bridge.m_imageStatus.isEmpty());
+  QVERIFY(notifications.take(&ipc) > 0); // Cancellation/availability was announced.
+  bridge.imageResult(id, FileTransferBridge::clipboardSequence(), QStringLiteral("ready"), {});
+  QCOMPARE(notifications.take(&ipc), 0);
+  QVERIFY(bridge.m_imageStatus.isEmpty());
+#else
+  QSKIP("Windows image agent integration");
 #endif
 }
 

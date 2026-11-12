@@ -29,6 +29,11 @@ private Q_SLOTS:
   void receivedFilesReplaceOwnedClipboard_data();
   void receivedFilesReplaceOwnedClipboard();
   void alreadyPublishedFilesReplaceOwnedClipboard();
+  void activeClientPrefetchesImages_data();
+  void activeClientPrefetchesImages();
+  void serverPrefetchesImages_data();
+  void serverPrefetchesImages();
+  void clipboardUpdateFromPreviousOwnerIsIgnored();
 
 private:
   Log m_log;

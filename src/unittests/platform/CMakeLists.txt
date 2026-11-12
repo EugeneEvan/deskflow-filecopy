@@ -3,6 +3,13 @@
 
 if (WIN32)
   create_test(
+    NAME WindowsClipboardImageFileTests
+    DEPENDS platform
+    LIBS base arch app Qt6::Gui
+    SOURCE WindowsClipboardImageFileTests.cpp
+    WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/platform"
+  )
+  create_test(
     NAME MSWindowsProcessIsolationTests
     DEPENDS platform
     LIBS base arch app

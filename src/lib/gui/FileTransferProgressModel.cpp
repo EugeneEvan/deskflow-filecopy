@@ -77,6 +77,7 @@ bool FileTransferProgressModel::update(const QJsonObject &json, qint64 nowMs)
       !readCounter(json, QStringLiteral("filesTotal"), next.filesTotal))
     return false;
   next.hasFileCounts = !next.image() && json.contains(QStringLiteral("filesDone"));
+  next.imageFile = next.image() && json.value(QStringLiteral("imageFile")).toBool();
 
   const bool newSampleSeries = next.id != m_status.id || next.kind != m_status.kind || next.state != m_status.state ||
                                next.bytesDone < m_status.bytesDone ||

@@ -2073,6 +2073,14 @@ Enabling this setting will disable the server config GUI.</source>
         <translation>图片已接收，请在目标应用中按 Ctrl+V 粘贴。</translation>
     </message>
     <message>
+        <source>Press Ctrl+V in an application or folder to paste the image.</source>
+        <translation>在应用或文件夹中按 Ctrl+V 即可粘贴图片。</translation>
+    </message>
+    <message>
+        <source>The image is available in applications, but its PNG file could not be prepared. Check the file cache and available space, then copy the image again.</source>
+        <translation>图片已可粘贴到应用，但 PNG 文件准备失败。请检查文件缓存和可用空间后重新复制图片。</translation>
+    </message>
+    <message>
         <source>Image sent</source>
         <translation>图片已发送</translation>
     </message>

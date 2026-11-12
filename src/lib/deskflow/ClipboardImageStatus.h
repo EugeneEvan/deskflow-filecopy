@@ -20,6 +20,7 @@ class IStream;
 namespace deskflow::clipboardimage {
 
 // Local presentation metadata only; never added to the legacy clipboard wire format.
+bool isImage(const IClipboard *clipboard);
 QJsonObject createStatus(ClipboardID id, std::string_view data);
 QJsonObject createStatus(ClipboardID id, const IClipboard *clipboard);
 void notify(QJsonObject status, const QString &state, const QString &error = {});

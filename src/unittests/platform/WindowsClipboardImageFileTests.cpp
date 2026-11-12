@@ -1,0 +1,270 @@
+/*
+ * SPDX-FileCopyrightText: (C) 2026 Deskflow FileCopy contributors
+ * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
+ */
+#include "WindowsClipboardImageFileTests.h"
+#include "common/FileTransferCache.h"
+#include "deskflow/FileTransferFormat.h"
+#include "platform/MSWindowsClipboard.h"
+#include "platform/WindowsClipboardImageFile.h"
+#include <QElapsedTimer>
+#include <QImage>
+#include <QTemporaryDir>
+#include <cstring>
+
+namespace {
+bool isolatedNativeClipboard()
+{
+  if (qEnvironmentVariableIntValue("DESKFLOW_TEST_NATIVE_CLIPBOARD") != 1)
+    return false;
+  wchar_t name[256]{};
+  DWORD size = 0;
+  return GetUserObjectInformationW(GetProcessWindowStation(), UOI_NAME, name, sizeof(name), &size) && name[0] &&
+         _wcsicmp(name, L"WinSta0") != 0;
+}
+
+std::string imageDib(int depth, bool alpha, bool topDown)
+{
+  BITMAPINFOHEADER header{};
+  header.biSize = sizeof(header);
+  header.biWidth = 2;
+  header.biHeight = topDown ? -2 : 2;
+  header.biPlanes = 1;
+  header.biBitCount = WORD(depth);
+  header.biCompression = BI_RGB;
+  const unsigned char top24[] = {0, 0, 255, 0, 255, 0, 0, 0};
+  const unsigned char bottom24[] = {255, 0, 0, 255, 255, 255, 0, 0};
+  const unsigned char top32[] = {0, 0, 255, 127, 0, 255, 0, 255};
+  const unsigned char bottom32[] = {255, 0, 0, 17, 255, 255, 255, 255};
+  const auto *top = depth == 24 ? top24 : top32;
+  const auto *bottom = depth == 24 ? bottom24 : bottom32;
+  std::string dib(reinterpret_cast<const char *>(&header), sizeof(header));
+  dib.append(reinterpret_cast<const char *>(topDown ? top : bottom), 8);
+  dib.append(reinterpret_cast<const char *>(topDown ? bottom : top), 8);
+  if (depth == 32 && !alpha)
+    for (size_t i = sizeof(header) + 3; i < dib.size(); i += 4)
+      dib[i] = 0;
+  return dib;
+}
+
+struct NativeClipboard
+{
+  HWND window = CreateWindowExW(
+      0, L"STATIC", L"Deskflow Image Test", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr
+  );
+  ~NativeClipboard()
+  {
+    if (window)
+      DestroyWindow(window);
+  }
+  quint32 publish(const std::string &dib)
+  {
+    MSWindowsClipboard clipboard(window);
+    if (!window || !clipboard.open(0))
+      return 0;
+    bool ok = clipboard.empty();
+    if (ok) {
+      clipboard.add(IClipboard::Format::Bitmap, dib);
+      clipboard.add(IClipboard::Format::Text, "Deskflow image file test");
+      clipboard.add(IClipboard::Format::HTML, "<b>Deskflow image file test</b>");
+      ok = clipboard.bitmapWriteSucceeded();
+    }
+    clipboard.close();
+    return ok ? GetClipboardSequenceNumber() : 0;
+  }
+};
+
+std::vector<deskflow::WindowsClipboardImageFile::Result> waitFor(deskflow::WindowsClipboardImageFile &worker)
+{
+  QElapsedTimer time;
+  time.start();
+  while (time.elapsed() < 10000) {
+    auto results = worker.take();
+    if (!results.empty())
+      return results;
+    QTest::qWait(10);
+  }
+  return {};
+}
+} // namespace
+
+void WindowsClipboardImageFileTests::encodesPixels_data()
+{
+  QTest::addColumn<int>("depth");
+  QTest::addColumn<bool>("alpha");
+  QTest::addColumn<bool>("topDown");
+  QTest::newRow("24-bottom-up") << 24 << false << false;
+  QTest::newRow("24-top-down") << 24 << false << true;
+  QTest::newRow("32-opaque-bottom-up") << 32 << false << false;
+  QTest::newRow("32-opaque-top-down") << 32 << false << true;
+  QTest::newRow("32-alpha-bottom-up") << 32 << true << false;
+  QTest::newRow("32-alpha-top-down") << 32 << true << true;
+}
+
+void WindowsClipboardImageFileTests::encodesPixels()
+{
+  QFETCH(int, depth);
+  QFETCH(bool, alpha);
+  QFETCH(bool, topDown);
+  const auto png = deskflow::WindowsClipboardImageFile::encodePng(imageDib(depth, alpha, topDown));
+  const auto image = QImage::fromData(png, "PNG");
+  QCOMPARE(image.size(), QSize(2, 2));
+  QCOMPARE(image.pixelColor(0, 0), QColor(255, 0, 0, alpha ? 127 : 255));
+  QCOMPARE(image.pixelColor(1, 0), QColor(0, 255, 0, 255));
+  QCOMPARE(image.pixelColor(0, 1), QColor(0, 0, 255, alpha ? 17 : 255));
+  QCOMPARE(image.pixelColor(1, 1), QColor(255, 255, 255, 255));
+}
+
+void WindowsClipboardImageFileTests::rejectsInvalidImages()
+{
+  QVERIFY_EXCEPTION_THROWN(deskflow::WindowsClipboardImageFile::encodePng({}), std::exception);
+  auto dib = imageDib(32, false, false);
+  dib.resize(sizeof(BITMAPINFOHEADER) + 1);
+  QVERIFY_EXCEPTION_THROWN(deskflow::WindowsClipboardImageFile::encodePng(dib), std::exception);
+  dib = imageDib(32, false, false);
+  const LONG width = LONG_MAX;
+  std::memcpy(dib.data() + offsetof(BITMAPINFOHEADER, biWidth), &width, sizeof(width));
+  QVERIFY_EXCEPTION_THROWN(deskflow::WindowsClipboardImageFile::encodePng(dib), std::exception);
+}
+
+void WindowsClipboardImageFileTests::publishesImageAndFile()
+{
+  if (!isolatedNativeClipboard())
+    QSKIP("Native clipboard tests require opt-in and an isolated non-WinSta0 window station");
+  QTemporaryDir cache;
+  QVERIFY(cache.isValid());
+  NativeClipboard native;
+  const auto sequence = native.publish(imageDib(32, true, false));
+  QVERIFY(sequence != 0);
+  deskflow::WindowsClipboardImageFile worker(cache.path(), 1024 * 1024, {}, [] { return true; });
+  worker.start("test", sequence);
+  const auto results = waitFor(worker);
+  QCOMPARE(results.size(), size_t{1});
+  QCOMPARE(results.front().state, QString("ready"));
+  MSWindowsClipboard clipboard(native.window);
+  QVERIFY(clipboard.open(0));
+  const bool owned = MSWindowsClipboard::isOwnedByDeskflow();
+  const auto bitmap = clipboard.get(IClipboard::Format::Bitmap);
+  const auto text = clipboard.get(IClipboard::Format::Text);
+  const auto html = clipboard.get(IClipboard::Format::HTML);
+  const auto refs = FileTransferFormat::unmarshall(clipboard.get(IClipboard::Format::Files));
+  clipboard.close();
+  QVERIFY(owned);
+  QVERIFY(!bitmap.empty());
+  QCOMPARE(text, std::string("Deskflow image file test"));
+  QCOMPARE(html, std::string("<b>Deskflow image file test</b>"));
+  QCOMPARE(refs.size(), size_t{1});
+  const QImage image(QString::fromStdString(refs.front().path));
+  QCOMPARE(image.pixelColor(0, 0), QColor(255, 0, 0, 127));
+  const auto cleanup = deskflow::FileTransferCache::clean(cache.path());
+  QCOMPARE(cleanup.removedBatches, quint32{0});
+  QCOMPARE(cleanup.protectedBatches, quint32{1});
+}
+
+void WindowsClipboardImageFileTests::changedClipboardIsNotOverwritten()
+{
+  if (!isolatedNativeClipboard())
+    QSKIP("Native clipboard tests require opt-in and an isolated non-WinSta0 window station");
+  QTemporaryDir cache;
+  NativeClipboard native;
+  const auto oldSequence = native.publish(imageDib(24, false, false));
+  auto lease = deskflow::FileTransferCache::lock(cache.path());
+  deskflow::WindowsClipboardImageFile worker(cache.path(), 1024 * 1024, {}, [] { return true; });
+  worker.start("old", oldSequence);
+  // Hold the receive-cache lease while a second copy supersedes in-flight work.
+  QTest::qWait(100);
+  const auto newImage = imageDib(32, true, true);
+  const auto newSequence = native.publish(newImage);
+  QVERIFY(oldSequence && newSequence && oldSequence != newSequence);
+  lease.reset();
+  const auto results = waitFor(worker);
+  QCOMPARE(results.size(), size_t{1});
+  QCOMPARE(results.front().state, QString("cancelled"));
+  QCOMPARE(GetClipboardSequenceNumber(), newSequence);
+  MSWindowsClipboard clipboard(native.window);
+  QVERIFY(clipboard.open(0));
+  const auto bitmap = clipboard.get(IClipboard::Format::Bitmap);
+  const bool files = clipboard.has(IClipboard::Format::Files);
+  clipboard.close();
+  QCOMPARE(bitmap.substr(0, newImage.size()), newImage);
+  QVERIFY(!files);
+}
+
+void WindowsClipboardImageFileTests::failedPngKeepsImage()
+{
+  if (!isolatedNativeClipboard())
+    QSKIP("Native clipboard tests require opt-in and an isolated non-WinSta0 window station");
+  QTemporaryDir cache;
+  NativeClipboard native;
+  const auto original = imageDib(32, true, false);
+  const auto sequence = native.publish(original);
+  QVERIFY(sequence);
+  deskflow::WindowsClipboardImageFile worker(cache.path(), 1, {}, [] { return true; });
+  worker.start("over-quota", sequence);
+  const auto results = waitFor(worker);
+  QCOMPARE(results.size(), size_t{1});
+  QCOMPARE(results.front().state, QString("failed"));
+  QCOMPARE(GetClipboardSequenceNumber(), sequence);
+  MSWindowsClipboard clipboard(native.window);
+  QVERIFY(clipboard.open(0));
+  const auto bitmap = clipboard.get(IClipboard::Format::Bitmap);
+  const bool files = clipboard.has(IClipboard::Format::Files);
+  clipboard.close();
+  QCOMPARE(bitmap.substr(0, original.size()), original);
+  QVERIFY(!files);
+}
+
+void WindowsClipboardImageFileTests::cancelledRequestDoesNotPublish()
+{
+  if (!isolatedNativeClipboard())
+    QSKIP("Native clipboard tests require opt-in and an isolated non-WinSta0 window station");
+  QTemporaryDir cache;
+  NativeClipboard native;
+  const auto sequence = native.publish(imageDib(24, false, false));
+  QVERIFY(sequence);
+  auto lease = deskflow::FileTransferCache::lock(cache.path());
+  deskflow::WindowsClipboardImageFile worker(cache.path(), 1024 * 1024, {}, [] { return true; });
+  worker.start("cancelled", sequence);
+  QTest::qWait(100);
+  worker.cancel();
+  lease.reset();
+  const auto results = waitFor(worker);
+  QCOMPARE(results.size(), size_t{1});
+  QCOMPARE(results.front().state, QString("cancelled"));
+  QCOMPARE(GetClipboardSequenceNumber(), sequence);
+  QCOMPARE(deskflow::FileTransferCache::inspect(cache.path()).managedBatches, quint32{0});
+}
+
+void WindowsClipboardImageFileTests::replacementRequestWins()
+{
+  if (!isolatedNativeClipboard())
+    QSKIP("Native clipboard tests require opt-in and an isolated non-WinSta0 window station");
+  QTemporaryDir cache;
+  NativeClipboard native;
+  const auto sequence = native.publish(imageDib(32, false, false));
+  QVERIFY(sequence);
+  auto lease = deskflow::FileTransferCache::lock(cache.path());
+  deskflow::WindowsClipboardImageFile worker(cache.path(), 1024 * 1024, {}, [] { return true; });
+  worker.start("old", sequence);
+  QTest::qWait(100);
+  worker.start("new", sequence);
+  lease.reset();
+  auto results = waitFor(worker);
+  if (results.size() < 2) {
+    auto remaining = waitFor(worker);
+    results.insert(results.end(), remaining.begin(), remaining.end());
+  }
+  QCOMPARE(results.size(), size_t{2});
+  for (const auto &result : results) {
+    if (result.id == "old")
+      QCOMPARE(result.state, QString("cancelled"));
+    else {
+      QCOMPARE(result.id, QString("new"));
+      QCOMPARE(result.state, QString("ready"));
+      QCOMPARE(result.sequence, GetClipboardSequenceNumber());
+    }
+  }
+  QCOMPARE(deskflow::FileTransferCache::inspect(cache.path()).managedBatches, quint32{1});
+}
+
+QTEST_GUILESS_MAIN(WindowsClipboardImageFileTests)

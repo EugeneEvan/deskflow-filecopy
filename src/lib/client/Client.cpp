@@ -704,18 +704,20 @@ void Client::handleClipboardGrabbed(const Event &event)
   m_sentClipboard[info->m_id] = false;
   m_timeClipboard[info->m_id] = 0;
 
-  // Files start caching immediately, so the user need not leave this
-  // screen before the transfer begins. Keep normal text timing unchanged.
-  bool prefetchFiles = false;
+  // Images and files start transferring without waiting for screen leave.
+  // Images use the legacy clipboard channel independently of the file agent.
+  // Keep normal text and independent Selection timing unchanged.
+  bool prefetch = false;
   if (m_active && info->m_id == kClipboardClipboard) {
-    const auto *transfer = dynamic_cast<ServerProxyFileTransfer *>(m_server);
-    if (transfer != nullptr && transfer->canTransferFiles()) {
-      Clipboard clipboard;
-      prefetchFiles =
-          m_screen->getClipboard(info->m_id, &clipboard) && deskflow::filetransfer::containsFiles(&clipboard);
+    Clipboard clipboard;
+    if (m_screen->getClipboard(info->m_id, &clipboard)) {
+      const auto *transfer = dynamic_cast<ServerProxyFileTransfer *>(m_server);
+      prefetch =
+          deskflow::clipboardimage::isImage(&clipboard) ||
+          (transfer != nullptr && transfer->canTransferFiles() && deskflow::filetransfer::containsFiles(&clipboard));
     }
   }
-  if (!m_active || prefetchFiles) {
+  if (!m_active || prefetch) {
     sendClipboard(info->m_id);
   }
 }

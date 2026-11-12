@@ -10,6 +10,7 @@
 
 #include "deskflow/IClipboard.h"
 
+#include <atomic>
 #include <mutex>
 #include <vector>
 
@@ -76,7 +77,7 @@ private:
   mutable bool m_readFailed = false;
   mutable bool m_bitmapWriteSucceeded = false;
   ConverterList m_converters;
-  static UINT s_ownershipFormat;
+  static std::atomic<UINT> s_ownershipFormat;
   IMSWindowsClipboardFacade *m_facade;
   bool m_deleteFacade;
 };

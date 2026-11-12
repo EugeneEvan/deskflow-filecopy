@@ -304,6 +304,19 @@ void FileTransferWidgetTests::imageCompletionDoesNotRefreshFileCache()
   QCOMPARE(caches.count(), 1);
 }
 
+void FileTransferWidgetTests::pngImageCompletionRefreshesFileCache()
+{
+  FileTransferWidget widget;
+  QSignalSpy caches(&widget, &FileTransferWidget::cacheChanged);
+  const auto ready =
+      QStringLiteral(R"({"id":"image-png","kind":"image","state":"ready","received":0,"total":0,"imageFile":true})");
+  widget.setStatus(ready);
+  QCOMPARE(caches.count(), 1);
+  QCOMPARE(widget.detailText(), FileTransferWidget::tr("Press Ctrl+V in an application or folder to paste the image."));
+  widget.setStatus(ready);
+  QCOMPARE(caches.count(), 1);
+}
+
 void FileTransferWidgetTests::imageTransferSurvivesFileAgentAvailabilityChanges()
 {
   FileTransferWidget widget;
@@ -352,6 +365,12 @@ void FileTransferWidgetTests::imageFailureCodesHaveHelpfulDetails_data()
                                           "The image exceeds the clipboard size limit. Copy a smaller image or "
                                           "increase the limit in the server configuration."
                                       );
+  for (const auto *code : {"imageFileUnavailable", "imageFileFailed"})
+    QTest::newRow(code) << QString::fromLatin1(code)
+                        << FileTransferWidget::tr(
+                               "The image is available in applications, but its PNG file could not be prepared. "
+                               "Check the file cache and available space, then copy the image again."
+                           );
 }
 
 void FileTransferWidgetTests::imageFailureCodesHaveHelpfulDetails()

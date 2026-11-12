@@ -10,6 +10,7 @@
 #include "deskflow/FileTransferSession.h"
 #include "deskflow/WindowsFileAgentTransport.h"
 
+#include <QJsonObject>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -23,6 +24,7 @@ class FileAgentRecoveryTests;
 namespace deskflow {
 class IStream;
 class Screen;
+class WindowsClipboardImageFile;
 
 // All methods except requestCancelAll run on the core event thread.
 // Owns one peer's worker session; never exposes source paths on the wire.
@@ -40,6 +42,9 @@ public:
   static void requestCancelAll();
   static bool publishFiles(Screen *screen, const QStringList &paths);
   static void cacheFiles(IClipboard *clipboard, const QStringList &paths);
+  // Native image data is already available. Prepare its Explorer PNG in the
+  // ordinary user's process, retaining the bitmap in the logical clipboard.
+  static bool prepareClipboardImage(const QJsonObject &status);
   void setNegotiated(bool negotiated);
   void offer(const IClipboard *clipboard);
   void receive(const QByteArray &payload);
@@ -64,6 +69,8 @@ private:
   void availabilityChanged();
   void clipboardChanged();
   void sourceChanged(const fileagent::Message &message);
+  void imageResult(const QString &id, uint32_t sequence, const QString &state, const QString &error);
+  void cancelImage();
   static uint32_t clipboardSequence();
 
   IEventQueue *m_events;
@@ -74,7 +81,9 @@ private:
 #ifdef Q_OS_WIN
   std::unique_ptr<fileagent::WindowsTransport> m_agent;
   std::unique_ptr<fileagent::WindowsTransport> m_retiringAgent;
+  std::unique_ptr<WindowsClipboardImageFile> m_imageWorker;
 #endif
+  QJsonObject m_imageStatus;
   bool m_system = false;
   bool m_agentReady = false;
   bool m_agentFailureReported = false;

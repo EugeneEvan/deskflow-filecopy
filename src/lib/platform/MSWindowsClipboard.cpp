@@ -21,7 +21,7 @@
 // MSWindowsClipboard
 //
 
-UINT MSWindowsClipboard::s_ownershipFormat = 0;
+std::atomic<UINT> MSWindowsClipboard::s_ownershipFormat{0};
 
 MSWindowsClipboard::MSWindowsClipboard(HWND window)
     : m_window(window),
@@ -246,20 +246,16 @@ void MSWindowsClipboard::clearConverters()
 
 bool MSWindowsClipboard::isOwnedByDeskflow()
 {
-  // create ownership format if we haven't yet
-  if (s_ownershipFormat == 0) {
-    s_ownershipFormat = RegisterClipboardFormat(TEXT("Deskflow Ownership"));
-  }
   return (IsClipboardFormatAvailable(getOwnershipFormat()) != 0);
 }
 
 UINT MSWindowsClipboard::getOwnershipFormat()
 {
   // create ownership format if we haven't yet
-  if (s_ownershipFormat == 0) {
-    s_ownershipFormat = RegisterClipboardFormat(TEXT("Deskflow Ownership"));
+  auto format = s_ownershipFormat.load();
+  if (format == 0) {
+    format = RegisterClipboardFormat(TEXT("Deskflow Ownership"));
+    s_ownershipFormat.store(format);
   }
-
-  // return the format
-  return s_ownershipFormat;
+  return format;
 }

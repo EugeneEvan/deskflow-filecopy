@@ -459,8 +459,13 @@ bool MSWindowsScreen::getClipboard(ClipboardID, IClipboard *dst) const
   }
   Clipboard snapshot;
   snapshot.open(0);
+  // PNG paths supplement a received image only on this computer. Keep them
+  // out of the wire/logical clipboard when a later screen switch reads it.
+  const bool receivedImage = MSWindowsClipboard::isOwnedByDeskflow() && src.has(IClipboard::Format::Bitmap);
   for (int32_t format = 0; format != static_cast<int>(IClipboard::Format::TotalFormats); ++format) {
     const auto type = static_cast<IClipboard::Format>(format);
+    if (receivedImage && type == IClipboard::Format::Files)
+      continue;
     if (src.has(type))
       snapshot.add(type, src.get(type));
   }
@@ -1397,11 +1402,13 @@ void MSWindowsScreen::onClipboardChange()
   // we're the owner).
   if (!MSWindowsClipboard::isOwnedByDeskflow()) {
     // WM_CLIPBOARDUPDATE already filters repeated sequence numbers. A
-    // second local file copy must start a new prefetch even though we lost
+    // second local image/file copy must start a new prefetch even though we lost
     // ownership on the first copy. Our own published caches stay excluded.
     const bool newFileSelection =
         Settings::value(Settings::Core::FileTransferEnabled).toBool() && IsClipboardFormatAvailable(CF_HDROP);
-    if (m_ownClipboard || newFileSelection) {
+    const bool newImageSelection = !IsClipboardFormatAvailable(CF_HDROP) &&
+                                   (IsClipboardFormatAvailable(CF_DIB) || IsClipboardFormatAvailable(CF_DIBV5));
+    if (m_ownClipboard || newFileSelection || newImageSelection) {
       LOG_DEBUG("clipboard changed: lost ownership");
       m_ownClipboard = false;
       sendClipboardEvent(EventTypes::ClipboardGrabbed, kClipboardClipboard);

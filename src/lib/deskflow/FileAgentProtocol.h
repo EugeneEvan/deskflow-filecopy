@@ -19,7 +19,9 @@ enum class Type : quint8
   Progress,
   Published,
   SourceClipboardFiles,
-  SourceChanged
+  SourceChanged,
+  ImagePrepare,
+  ImageResult
 };
 constexpr qsizetype maxMessageBytes = 8 * 1024 * 1024 + 512;
 constexpr size_t maxQueuedMessages = 32;

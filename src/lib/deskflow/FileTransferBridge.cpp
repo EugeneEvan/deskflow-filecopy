@@ -12,6 +12,7 @@
 #include "common/FileTransferCache.h"
 #include "common/Settings.h"
 #include "deskflow/Clipboard.h"
+#include "deskflow/ClipboardImageStatus.h"
 #include "deskflow/ClipboardTypes.h"
 #include "deskflow/FileTransferFormat.h"
 #include "deskflow/IClipboard.h"
@@ -30,8 +31,10 @@
 #include <exception>
 #include <mutex>
 #include <stdexcept>
+#include <utility>
 
 #ifdef Q_OS_WIN
+#include "platform/WindowsClipboardImageFile.h"
 #include <Windows.h>
 #endif
 
@@ -39,6 +42,9 @@ namespace deskflow {
 namespace {
 std::atomic<uint64_t> cancelGeneration{0};
 std::atomic<uint64_t> receiveToken{0};
+// Screen publication and bridge lifetimes all run on the core event thread.
+std::vector<FileTransferBridge *> imageBridges;
+QString latestImageRequest;
 
 struct ReceivedEnvelope : EventData
 {
@@ -127,10 +133,13 @@ FileTransferBridge::FileTransferBridge(
   }
 #endif
   availabilityChanged();
+  imageBridges.push_back(this);
 }
 
 FileTransferBridge::~FileTransferBridge()
 {
+  std::erase(imageBridges, this);
+  cancelImage();
   {
     std::lock_guard lock(m_wakeState->mutex);
     m_wakeState->events = nullptr;
@@ -191,6 +200,83 @@ void FileTransferBridge::cacheFiles(IClipboard *clipboard, const QStringList &pa
 void FileTransferBridge::requestCancelAll()
 {
   ++cancelGeneration;
+}
+
+bool FileTransferBridge::prepareClipboardImage(const QJsonObject &status)
+{
+#ifdef Q_OS_WIN
+  if (status.isEmpty() || !enabled())
+    return false;
+  latestImageRequest = status.value(QStringLiteral("id")).toString();
+  const auto sequence = clipboardSequence();
+  for (auto *bridge : imageBridges) {
+    if (!bridge->m_negotiated || !bridge->available())
+      continue;
+    bridge->m_imageStatus = status;
+    const auto id = latestImageRequest.mid(6); // Image IPC uses a plain UUID.
+    if (bridge->m_system) {
+      fileagent::Message request{fileagent::Type::ImagePrepare};
+      request.id = id;
+      request.sequence = sequence;
+      if (bridge->m_agent->send(request))
+        return true;
+    } else {
+      try {
+        if (!bridge->m_imageWorker) {
+          const auto limit = Settings::value(Settings::Core::FileTransferCacheLimitGiB).toInt();
+          if (limit < 1 || limit > FileTransferCache::maxLimitGiB)
+            throw std::runtime_error("Invalid image file cache capacity");
+          bridge->m_imageWorker = std::make_unique<WindowsClipboardImageFile>(
+              Settings::value(Settings::Core::FileTransferCachePath).toString(),
+              quint64(limit) * FileTransferCache::gibibyte, [wake = bridge->m_wakeState] { wake->notify(); }
+          );
+        }
+        bridge->m_imageWorker->start(id, sequence);
+        return true;
+      } catch (const std::exception &error) {
+        qWarning() << "Image PNG preparation failed to start:" << error.what();
+      }
+    }
+    bridge->m_imageStatus = {};
+    break;
+  }
+  clipboardimage::notify(status, QStringLiteral("failed"), QStringLiteral("imageFileUnavailable"));
+  return true;
+#else
+  return false;
+#endif
+}
+
+void FileTransferBridge::imageResult(const QString &id, uint32_t sequence, const QString &state, const QString &error)
+{
+  const auto expected = m_imageStatus.value(QStringLiteral("id")).toString();
+  if (expected.isEmpty() || expected != QStringLiteral("image-") + id)
+    return;
+  auto status = std::exchange(m_imageStatus, QJsonObject{});
+  // The PNG worker can finish just before another local copy or remote image.
+  // Never let that late result restore an obsolete success indicator.
+  if (expected != latestImageRequest)
+    return;
+  if (sequence != clipboardSequence()) {
+    clipboardimage::notify(status, QStringLiteral("cancelled"));
+    return;
+  }
+  if (state == QStringLiteral("ready"))
+    status.insert(QStringLiteral("imageFile"), true);
+  clipboardimage::notify(status, state, error);
+}
+
+void FileTransferBridge::cancelImage()
+{
+#ifdef Q_OS_WIN
+  if (m_imageWorker)
+    m_imageWorker->cancel();
+#endif
+  if (!m_imageStatus.isEmpty()) {
+    if (m_imageStatus.value(QStringLiteral("id")).toString() == latestImageRequest)
+      clipboardimage::notify(m_imageStatus, QStringLiteral("cancelled"));
+    m_imageStatus = {};
+  }
 }
 
 bool FileTransferBridge::publishFiles(Screen *screen, const QStringList &paths)
@@ -288,6 +374,7 @@ void FileTransferBridge::offer(const IClipboard *clipboard)
     paths.push_back(QString::fromUtf8(ref.path.data(), ref.path.size()));
   if (paths.isEmpty() || paths == m_publishedRoots)
     return;
+  cancelImage();
   m_clipboardSequence = clipboardSequence();
   m_active = true;
   m_publishFailed = false;
@@ -323,6 +410,7 @@ void FileTransferBridge::dispatchReceived(const QByteArray &payload, uint32_t se
   // receive queue: the new batch's subsequent frames may already be queued.
   // Session validates the Begin and handles simultaneous-send conflicts.
   if (payload.size() >= 26 && static_cast<quint8>(payload[5]) == 1) {
+    cancelImage();
     // Use the arrival sequence: a queued Begin must not claim a newer Ctrl+C.
     m_clipboardSequence = sequence;
     // Ready is only valid after the matching agent publication is acknowledged.
@@ -360,8 +448,10 @@ void FileTransferBridge::sourceClipboardChanged()
   // subsequent changes, including text/empty clipboards invisible to SYSTEM.
   if (m_system && m_active && m_clipboardSequence == clipboardSequence())
     return;
-  if (m_clipboardSequence != clipboardSequence())
+  if (m_clipboardSequence != clipboardSequence()) {
+    cancelImage();
     clipboardChanged();
+  }
   cancel(QStringLiteral("Clipboard changed; previous transfer cancelled"));
 }
 
@@ -411,6 +501,7 @@ void FileTransferBridge::tick()
   if (generation != m_cancelGeneration) {
     m_cancelGeneration = generation;
     cancel(QStringLiteral("Transfer cancelled"));
+    cancelImage();
   }
   // The agent owns sequence checks in SYSTEM mode; native publication changes
   // the sequence before its acknowledgement reaches this event thread.
@@ -422,10 +513,19 @@ void FileTransferBridge::tick()
     pumpAgent();
   else if (m_session)
     m_session->pump();
+#ifdef Q_OS_WIN
+  if (m_imageWorker) {
+    if (!enabled())
+      cancelImage();
+    for (const auto &result : m_imageWorker->take())
+      imageResult(result.id, result.sequence, result.state, result.error);
+  }
+#endif
 }
 
 void FileTransferBridge::cancelSession(const QString &reason)
 {
+  cancelImage();
   ++m_generation;
   ++m_receiveEpoch;
   m_publication.cancel();
@@ -513,10 +613,15 @@ void FileTransferBridge::pumpAgent()
       availabilityChanged();
       continue;
     }
-    if (!m_agentReady || (message.type != Send && message.type != Progress && message.type != Published &&
-                          message.type != SourceClipboardFiles && message.type != SourceChanged)) {
+    if (!m_agentReady ||
+        (message.type != Send && message.type != Progress && message.type != Published &&
+         message.type != SourceClipboardFiles && message.type != SourceChanged && message.type != ImageResult)) {
       m_agent->stop();
       break;
+    }
+    if (message.type == ImageResult) {
+      imageResult(message.id, message.sequence, message.text, message.progress.detail);
+      continue;
     }
     if (message.type == SourceClipboardFiles || message.type == SourceChanged) {
       sourceChanged(message);
@@ -591,6 +696,7 @@ void FileTransferBridge::startAgent()
 
 void FileTransferBridge::invalidateAgent()
 {
+  cancelImage();
   const bool hadTransfer = active();
   // Old queued envelopes and publications cannot enter a replacement process.
   // Its clipboard tracker starts from the native sequence at process creation.

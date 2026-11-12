@@ -29,6 +29,7 @@ public:
     quint64 filesDone = 0;
     quint64 filesTotal = 0;
     bool hasFileCounts = false;
+    bool imageFile = false;
 
     bool active() const;
     bool image() const;

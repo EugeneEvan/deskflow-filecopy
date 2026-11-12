@@ -123,6 +123,20 @@ bool decode(const QByteArray &bytes, Message &message)
       if (message.type == SourceClipboardFiles)
         message.roots = roots(in);
       break;
+    case ImagePrepare:
+    case ImageResult:
+      message.sequence = in.u32();
+      message.id = in.text(36);
+      require(message.sequence != 0 && validId(message.id));
+      if (message.type == ImageResult) {
+        message.text = in.text(9);
+        require(
+            message.text == QStringLiteral("ready") || message.text == QStringLiteral("failed") ||
+            message.text == QStringLiteral("cancelled")
+        );
+        message.progress.detail = in.text(128);
+      }
+      break;
     case Receive:
     case Send:
       message.generation = in.u64();
@@ -193,6 +207,15 @@ QByteArray encode(const Message &m)
     put32(out, m.sequence);
     if (m.type == SourceClipboardFiles)
       putRoots(out, m.roots);
+    break;
+  case ImagePrepare:
+  case ImageResult:
+    put32(out, m.sequence);
+    putText(out, m.id);
+    if (m.type == ImageResult) {
+      putText(out, m.text);
+      putText(out, m.progress.detail);
+    }
     break;
   case Receive:
   case Send:

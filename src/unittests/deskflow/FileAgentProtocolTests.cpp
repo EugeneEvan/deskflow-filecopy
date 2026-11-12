@@ -210,6 +210,118 @@ void FileAgentProtocolTests::sourcePermissionIsCheckedBeforeLifetimeChanges()
   QVERIFY(lifetime.accept(files, 202, true, 201));
 }
 
+void FileAgentProtocolTests::imageMessagesRoundTrip_data()
+{
+  QTest::addColumn<QString>("state");
+  QTest::addColumn<QString>("error");
+  QTest::newRow("prepare") << QString() << QString();
+  QTest::newRow("ready") << QStringLiteral("ready") << QString();
+  QTest::newRow("failed") << QStringLiteral("failed") << QStringLiteral("clipboardImageEncodeFailed");
+  QTest::newRow("cancelled") << QStringLiteral("cancelled") << QStringLiteral("clipboardChanged");
+  QTest::newRow("error-boundary") << QStringLiteral("failed") << QString(128, QChar('e'));
+}
+
+void FileAgentProtocolTests::imageMessagesRoundTrip()
+{
+  QFETCH(QString, state);
+  QFETCH(QString, error);
+  Message message{state.isEmpty() ? Type::ImagePrepare : Type::ImageResult};
+  message.id = QStringLiteral("a020fe81-c41a-4cc1-a275-8536fd835e3e");
+  message.sequence = 42;
+  message.text = state;
+  message.progress.detail = error;
+  // Image preparations are independent of file transfer generations.
+  message.generation = 123;
+  message.sourceRevision = 456;
+  const auto frame = encode(message);
+  QVERIFY(!frame.isEmpty());
+  Decoder decoder;
+  std::vector<Message> messages;
+  for (const auto byte : frame)
+    QVERIFY(decoder.append(QByteArray(1, byte), messages));
+  QVERIFY(decoder.complete());
+  QCOMPARE(messages.size(), size_t(1));
+  const auto &decoded = messages.front();
+  QCOMPARE(decoded.type, message.type);
+  QCOMPARE(decoded.id, message.id);
+  QCOMPARE(decoded.sequence, message.sequence);
+  QCOMPARE(decoded.text, state);
+  QCOMPARE(decoded.progress.detail, error);
+  QCOMPARE(decoded.generation, quint64(0));
+  QCOMPARE(decoded.sourceRevision, quint64(0));
+  QVERIFY(decoded.roots.isEmpty());
+  QVERIFY(decoded.payload.isEmpty());
+}
+
+void FileAgentProtocolTests::imageMessagesRejectInvalidFields()
+{
+  for (const auto type : {Type::ImagePrepare, Type::ImageResult}) {
+    Message message{type};
+    message.id = QStringLiteral("a020fe81-c41a-4cc1-a275-8536fd835e3e");
+    message.sequence = 42;
+    message.text = QStringLiteral("ready");
+    QVERIFY(!encode(message).isEmpty());
+    for (const auto &id :
+         {QString(), QStringLiteral("bad-image-id"), QStringLiteral("00000000-0000-0000-0000-000000000000"),
+          QStringLiteral("z020fe81-c41a-4cc1-a275-8536fd835e3e")}) {
+      auto invalid = message;
+      invalid.id = id;
+      QVERIFY(encode(invalid).isEmpty());
+    }
+    message.sequence = 0;
+    QVERIFY(encode(message).isEmpty());
+  }
+  Message result{Type::ImageResult};
+  result.id = QStringLiteral("a020fe81-c41a-4cc1-a275-8536fd835e3e");
+  result.sequence = 42;
+  for (const auto &state :
+       {QString(), QStringLiteral("sending"), QStringLiteral("completed"), QStringLiteral("READY")}) {
+    result.text = state;
+    QVERIFY(encode(result).isEmpty());
+  }
+  result.text = QStringLiteral("failed");
+  result.progress.detail = QString(129, QChar('e'));
+  QVERIFY(encode(result).isEmpty());
+  result.progress.detail = QString(43, QChar(0x20ac)); // 129 bytes in UTF-8.
+  QVERIFY(encode(result).isEmpty());
+  result.progress.detail = QString(QChar(0));
+  QVERIFY(encode(result).isEmpty());
+}
+
+void FileAgentProtocolTests::imageMessagesRejectMalformedPayloads()
+{
+  for (const auto type : {Type::ImagePrepare, Type::ImageResult}) {
+    Message message{type};
+    message.id = QStringLiteral("a020fe81-c41a-4cc1-a275-8536fd835e3e");
+    message.sequence = 42;
+    message.text = QStringLiteral("ready");
+    const auto payload = encode(message).mid(4);
+    QVERIFY(!payload.isEmpty());
+    Message decoded{Type::Ready};
+    QVERIFY(decode(payload, decoded));
+    for (qsizetype length = 0; length < payload.size(); ++length)
+      QVERIFY(!decode(payload.first(length), decoded));
+    QVERIFY(!decode(payload + QByteArray(1, '\0'), decoded));
+    auto invalid = payload;
+    invalid.replace(2, 4, QByteArray(4, '\0')); // Zero native sequence.
+    QVERIFY(!decode(invalid, decoded));
+    invalid = payload;
+    invalid[10] = 'z'; // UUID data follows version, type, sequence and length.
+    QVERIFY(!decode(invalid, decoded));
+    invalid[10] = char(0xff);
+    QVERIFY(!decode(invalid, decoded));
+    if (type == Type::ImageResult) {
+      invalid = payload;
+      invalid.replace(50, 5, "other"); // Same length, unknown state.
+      QVERIFY(!decode(invalid, decoded));
+      invalid = payload;
+      invalid.replace(55, 4, QByteArray::fromHex("00000081"));
+      invalid += QByteArray(129, 'e');
+      QVERIFY(!decode(invalid, decoded));
+    }
+  }
+}
+
 void FileAgentProtocolTests::pipeEofDisablesTransport()
 {
 #ifdef Q_OS_WIN

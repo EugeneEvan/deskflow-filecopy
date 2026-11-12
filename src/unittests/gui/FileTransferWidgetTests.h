@@ -26,6 +26,7 @@ private Q_SLOTS:
   void errorsArePlainText();
   void imageTransferHidesFileControls();
   void imageCompletionDoesNotRefreshFileCache();
+  void pngImageCompletionRefreshesFileCache();
   void imageTransferSurvivesFileAgentAvailabilityChanges();
   void imageFailurePreservesDetails();
   void imageFailureCodesHaveHelpfulDetails_data();

@@ -18,6 +18,10 @@ private Q_SLOTS:
   void sourceLifetimeRejectsLateNotifications();
   void sourcePermissionIsCheckedBeforeLifetimeChanges();
   void sourceMessagesAreBounded();
+  void imageMessagesRoundTrip_data();
+  void imageMessagesRoundTrip();
+  void imageMessagesRejectInvalidFields();
+  void imageMessagesRejectMalformedPayloads();
   void pipeEofDisablesTransport();
   void stalledPipeHasBoundedQueueAndStop();
 };

@@ -9,6 +9,7 @@
 #include "base/IEventQueue.h"
 #include "base/Log.h"
 #include "deskflow/ClipboardImageStatus.h"
+#include "deskflow/FileTransferBridge.h"
 #include "deskflow/IPlatformScreen.h"
 
 #include <QProcess>
@@ -210,6 +211,8 @@ void Screen::setClipboard(ClipboardID id, const IClipboard *clipboard)
   const auto status = clipboardimage::createStatus(id, clipboard);
   clipboardimage::notify(status, QStringLiteral("receiving"));
   const bool published = m_screen->setClipboard(id, clipboard);
+  if (published && FileTransferBridge::prepareClipboardImage(status))
+    return;
   clipboardimage::notify(
       status, published ? QStringLiteral("ready") : QStringLiteral("failed"),
       published ? QString() : QStringLiteral("clipboardWriteFailed")

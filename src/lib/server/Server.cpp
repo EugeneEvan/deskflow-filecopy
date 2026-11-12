@@ -528,6 +528,16 @@ void Server::switchScreen(BaseClientProxy *dst, int32_t x, int32_t y, bool forSc
         if (receivingFilesOnPrimary) {
           continue;
         }
+#ifdef Q_OS_WIN
+        // A prefetched image may arrive before Selection's legacy payload.
+        // Both IDs address one native clipboard on Windows; do not replace
+        // the image with Selection's unknown empty cache while crossing back.
+        // An actual empty payload clears pending and retains normal clearing.
+        if (m_active == m_primaryClient && id == kClipboardSelection && m_clipboards[id].m_clipboardPending &&
+            deskflow::clipboardimage::isImage(&m_clipboards[kClipboardClipboard].m_clipboard)) {
+          continue;
+        }
+#endif
         // Hackity hackity hack
         if (m_clipboards[id].m_clipboard.marshall().size() > (m_maximumClipboardSize * 1024)) {
           continue;
@@ -1221,6 +1231,7 @@ void Server::handleClipboardGrabbed(const Event &event, BaseClientProxy *grabber
   );
   clipboard.m_clipboardOwner = getName(grabber);
   clipboard.m_clipboardSeqNum = info->m_sequenceNumber;
+  clipboard.m_clipboardPending = true;
 
   if (info->m_id == kClipboardClipboard) {
     for (const auto &[name, peer] : m_clients) {
@@ -1250,11 +1261,15 @@ void Server::handleClipboardGrabbed(const Event &event, BaseClientProxy *grabber
   if (grabber == m_primaryClient && m_active != m_primaryClient) {
     LOG_DEBUG("clipboard grabbed while active screen was changed, resending clipboard data");
     onClipboardChanged(m_primaryClient, info->m_id, clipboard.m_clipboardSeqNum);
-  } else if (grabber == m_primaryClient && info->m_id == kClipboardClipboard && canTransferFiles()) {
-    // Prefetch local file selections while the user is still on this
-    // screen. Received caches are never offered from a remote owner.
+  } else if (grabber == m_primaryClient && info->m_id == kClipboardClipboard) {
+    // Prefetch images and files while the user is still on this screen.
+    // Images require neither the file-copy extension nor the file agent.
     Clipboard selection;
-    if (m_primaryClient->getClipboard(info->m_id, &selection) && deskflow::filetransfer::containsFiles(&selection)) {
+    if (!m_primaryClient->getClipboard(info->m_id, &selection))
+      return;
+    if (deskflow::clipboardimage::isImage(&selection)) {
+      onClipboardChanged(m_primaryClient, info->m_id, clipboard.m_clipboardSeqNum);
+    } else if (canTransferFiles() && deskflow::filetransfer::containsFiles(&selection)) {
       for (const auto &[name, peer] : m_clients) {
         auto *transfer = dynamic_cast<ClientProxyFileTransfer *>(peer);
         if (transfer != nullptr && transfer->canTransferFiles()) {
@@ -1500,8 +1515,13 @@ void Server::onClipboardChanged(const BaseClientProxy *sender, ClipboardID id, u
     return;
   }
 
-  // should be the expected client
-  assert(sender == m_clients.find(clipboard.m_clipboardOwner)->second);
+  // A previous owner can finish an in-flight image in the same screen-entry
+  // sequence after a newer local copy. Reject it in release builds as well.
+  const auto owner = m_clients.find(clipboard.m_clipboardOwner);
+  if (owner == m_clients.end() || sender != owner->second) {
+    LOG_DEBUG("ignored screen \"%s\" update of clipboard %d (previous owner)", getName(sender).c_str(), id);
+    return;
+  }
 
   // get data
   Clipboard current;
@@ -1518,6 +1538,9 @@ void Server::onClipboardChanged(const BaseClientProxy *sender, ClipboardID id, u
     LOG_WARN("not sending clipboard data, exceeds limit: %i KB", m_maximumClipboardSize);
     return;
   }
+
+  // Even an explicitly empty payload resolves the pending ownership claim.
+  clipboard.m_clipboardPending = false;
 
   // ignore if data hasn't changed
   if (data == clipboard.m_clipboardData) {
@@ -1536,8 +1559,16 @@ void Server::onClipboardChanged(const BaseClientProxy *sender, ClipboardID id, u
     client->setClipboardDirty(id, client != sender);
   }
 
-  // send the new clipboard to the active screen
-  m_active->setClipboard(id, &clipboard.m_clipboard);
+  if (id == kClipboardClipboard && deskflow::clipboardimage::isImage(&clipboard.m_clipboard)) {
+    // Publish an image before screen crossing, including reverse copies to
+    // the primary. Never echo it to the owner and re-advertise it as a copy.
+    for (const auto &[name, client] : m_clients) {
+      if (client != sender)
+        client->setClipboard(id, &clipboard.m_clipboard);
+    }
+  } else {
+    m_active->setClipboard(id, &clipboard.m_clipboard);
+  }
 }
 
 bool Server::canTransferFiles() const
@@ -1566,6 +1597,7 @@ bool Server::publishTransferredFiles(const BaseClientProxy *sender, const QStrin
     m_primaryClient->getClipboard(kClipboardClipboard, &clipboard.m_clipboard);
   clipboard.m_clipboardData = clipboard.m_clipboard.marshall();
   m_primaryClient->setClipboardDirty(kClipboardClipboard, false);
+  clipboard.m_clipboardPending = false;
 #ifdef Q_OS_WIN
   // Both logical clipboard IDs address the same native Windows clipboard.
   // A later screen switch must not reapply the stale empty Selection cache.
@@ -1574,6 +1606,7 @@ bool Server::publishTransferredFiles(const BaseClientProxy *sender, const QStrin
   selection.m_clipboardData = clipboard.m_clipboardData;
   selection.m_clipboardOwner = clipboard.m_clipboardOwner;
   selection.m_clipboardSeqNum = clipboard.m_clipboardSeqNum;
+  selection.m_clipboardPending = false;
   m_primaryClient->setClipboardDirty(kClipboardSelection, false);
 #endif
   return true;

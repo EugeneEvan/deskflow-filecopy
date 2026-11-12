@@ -147,7 +147,7 @@ void FileTransferWidget::setStatus(const QString &json)
   if (changed || !status.active())
     updateDisplay();
 
-  if (!status.image() && status.state == "ready" && (!m_hasReady || m_lastReadyId != status.id)) {
+  if ((!status.image() || status.imageFile) && status.state == "ready" && (!m_hasReady || m_lastReadyId != status.id)) {
     m_hasReady = true;
     m_lastReadyId = status.id;
     Q_EMIT cacheChanged();
@@ -321,8 +321,9 @@ void FileTransferWidget::updateDisplay()
                                   : tr("Wait until the transfer finishes before pasting.");
   } else if (state == "ready") {
     message = image ? tr("Image received, ready to paste") : tr("Files ready to paste");
-    detail = image ? tr("Image received. Press Ctrl+V in the destination application to paste.")
-                   : tr("Files received. Press Ctrl+V in the destination folder to paste.");
+    detail = status.imageFile ? tr("Press Ctrl+V in an application or folder to paste the image.")
+             : image          ? tr("Image received. Press Ctrl+V in the destination application to paste.")
+                              : tr("Files received. Press Ctrl+V in the destination folder to paste.");
   } else if (state == "completed") {
     message = image ? tr("Image sent") : tr("Files sent");
     detail = image ? tr("Local sending finished. Wait until the receiving computer reports that the image is ready.")
@@ -340,6 +341,10 @@ void FileTransferWidget::updateDisplay()
       detail =
           tr("The image exceeds the clipboard size limit. Copy a smaller image or increase the limit in the server "
              "configuration.");
+    else if (image && (status.error == "imageFileUnavailable" || status.error == "imageFileFailed"))
+      detail =
+          tr("The image is available in applications, but its PNG file could not be prepared. "
+             "Check the file cache and available space, then copy the image again.");
     else if (!image && status.error == "User file agent unavailable; transfer cancelled")
       detail = tr("The file agent stopped. Copy the files again after it recovers.");
     else if (!image && status.error == "Connection closed")

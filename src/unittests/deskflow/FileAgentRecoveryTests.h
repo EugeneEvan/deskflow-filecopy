@@ -20,6 +20,11 @@ private Q_SLOTS:
   void replacementReadyRestoresCapability();
   void readyTimeoutRevokesAndSchedulesRetry();
   void disabledSharingStopsRetry();
+  void imageResultsIgnoreOldAndDuplicateReplies();
+  void imageResultsRequireCurrentClipboard();
+  void newerImageOnAnotherBridgeRevokesOldResult();
+  void imageCancellationRevokesLateSuccess_data();
+  void imageCancellationRevokesLateSuccess();
 
 private:
   Log m_log;

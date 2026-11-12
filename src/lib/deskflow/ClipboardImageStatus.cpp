@@ -55,6 +55,15 @@ QJsonObject createStatus(ClipboardID id, std::string_view data)
   return image && !files && offset == data.size() ? makeStatus(data.size()) : QJsonObject{};
 }
 
+bool isImage(const IClipboard *clipboard)
+{
+  if (!clipboard || !clipboard->open(0))
+    return false;
+  const bool image = clipboard->has(IClipboard::Format::Bitmap) && !clipboard->has(IClipboard::Format::Files);
+  clipboard->close();
+  return image;
+}
+
 QJsonObject createStatus(ClipboardID id, const IClipboard *clipboard)
 {
 #ifdef Q_OS_WIN
@@ -63,12 +72,10 @@ QJsonObject createStatus(ClipboardID id, const IClipboard *clipboard)
   if (id == kClipboardSelection)
     id = kClipboardClipboard;
 #endif
-  if (id != kClipboardClipboard || !clipboard || !clipboard->open(0))
+  if (id != kClipboardClipboard)
     return {};
-  const bool image = clipboard->has(IClipboard::Format::Bitmap) && !clipboard->has(IClipboard::Format::Files);
-  clipboard->close();
   // Publication needs no extra copy of the bitmap merely to count its bytes.
-  return image ? makeStatus(0) : QJsonObject{};
+  return isImage(clipboard) ? makeStatus(0) : QJsonObject{};
 }
 
 void notify(QJsonObject status, const QString &state, const QString &error)

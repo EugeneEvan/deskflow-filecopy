@@ -8,6 +8,7 @@
 #include "deskflow/FileTransferFormat.h"
 #include "deskflow/WindowsFileAgentTransport.h"
 #include "platform/MSWindowsClipboard.h"
+#include "platform/WindowsClipboardImageFile.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -42,6 +43,7 @@ public:
   ~Agent()
   {
     transport.stop();
+    imageWorker.reset();
     session.reset();
     if (window)
       DestroyWindow(window);
@@ -62,6 +64,18 @@ public:
     }
     if (!session)
       return;
+    if (imageWorker) {
+      for (const auto &result : imageWorker->take()) {
+        if (result.state == QStringLiteral("ready"))
+          source.published(result.sequence);
+        Message message{Type::ImageResult};
+        message.id = result.id;
+        message.sequence = result.sequence;
+        message.text = result.state;
+        message.progress.detail = result.error;
+        transport.send(message);
+      }
+    }
     // Secure desktop hides the user clipboard from this process. Preserve the
     // original sequence until Default is accessible, then check before publish.
     if (active && defaultDesktop() && GetClipboardSequenceNumber() != sequence)
@@ -198,6 +212,7 @@ private:
       };
       try {
         session = std::make_unique<FileTransferSession>(std::move(callbacks), message.text, message.cacheLimit);
+        imageWorker = std::make_unique<WindowsClipboardImageFile>(message.text, message.cacheLimit);
       } catch (const std::exception &) {
         return false;
       }
@@ -205,10 +220,15 @@ private:
     }
     if (!session)
       return false;
+    if (message.type == Type::ImagePrepare) {
+      imageWorker->start(message.id, message.sequence);
+      return true;
+    }
     if (message.type == Type::Cancel) {
       if (message.generation < generation)
         return false;
       generation = message.generation;
+      imageWorker->cancel();
       cancel(message.text);
       return true;
     }
@@ -234,6 +254,7 @@ private:
       if (message.generation > generation) {
         if (quint8(message.payload[5]) != 1)
           return false;
+        imageWorker->cancel();
         generation = message.generation;
         sequence = message.sequence;
         id = transferId(message.payload);
@@ -303,6 +324,7 @@ private:
   WindowsTransport transport;
   SourceClipboardTracker source;
   std::unique_ptr<FileTransferSession> session;
+  std::unique_ptr<WindowsClipboardImageFile> imageWorker;
   HWND window = nullptr;
   quint64 generation = 0;
   quint32 sequence = 0;
