@@ -24,4 +24,12 @@ private Q_SLOTS:
   void stoppedProgressExpiresSpeedEstimate();
   void invalidStatusKeepsCurrentTransfer();
   void errorsArePlainText();
+  void imageTransferHidesFileControls();
+  void imageCompletionDoesNotRefreshFileCache();
+  void imageTransferSurvivesFileAgentAvailabilityChanges();
+  void imageFailurePreservesDetails();
+  void imageFailureCodesHaveHelpfulDetails_data();
+  void imageFailureCodesHaveHelpfulDetails();
+  void imageUnknownSizeHidesByteCounts();
+  void stoppedCoreInterruptsImageTransfer();
 };

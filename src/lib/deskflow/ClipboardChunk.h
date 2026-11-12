@@ -10,6 +10,7 @@
 #include "deskflow/ClipboardTypes.h"
 #include "deskflow/ProtocolTypes.h"
 
+#include <QJsonObject>
 #include <cstddef>
 #include <string>
 
@@ -40,6 +41,9 @@ public:
   );
 
   static void send(deskflow::IStream *stream, void *data);
+
+  // Presentation metadata follows queued chunks, never the DCLP wire payload.
+  QJsonObject imageProgress;
 
   static size_t getExpectedSize(const ClipboardChunkAssemblyState &state)
   {

@@ -21,6 +21,7 @@ public:
   struct Status
   {
     QString id;
+    QString kind = QStringLiteral("file");
     QString state;
     QString error;
     quint64 bytesDone = 0;
@@ -30,6 +31,7 @@ public:
     bool hasFileCounts = false;
 
     bool active() const;
+    bool image() const;
     bool transferring() const;
     bool awaitingCompletion() const;
   };

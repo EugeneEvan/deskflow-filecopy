@@ -23,6 +23,14 @@ Defines the interface for all streams.
 class IStream
 {
 public:
+  enum class OutputState
+  {
+    Unknown,
+    Pending,
+    Flushed,
+    Failed
+  };
+
   IStream() = default;
   virtual ~IStream() = default;
   //! @name manipulators
@@ -60,6 +68,13 @@ public:
   Waits until all buffered data has been written to the stream.
   */
   virtual void flush() = 0;
+
+  // Nonblocking snapshot. Flushed means accepted by the local transport, not
+  // acknowledged or published by the peer. Unknown must not imply success.
+  virtual OutputState outputState() const
+  {
+    return OutputState::Unknown;
+  }
 
   //! Shutdown input
   /*!

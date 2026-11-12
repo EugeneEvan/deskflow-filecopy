@@ -191,4 +191,30 @@ void FileTransferProgressModelTests::counterRollbackStartsFreshSamples()
   QCOMPARE(*model.metrics(1000).bytesPerSecond, 2000.0);
 }
 
+void FileTransferProgressModelTests::imageStatusDoesNotExposeFileCounts()
+{
+  FileTransferProgressModel model;
+  auto json = status(5000, 10000, "sending", "image-a");
+  json["kind"] = "image";
+  QVERIFY(model.update(json, 0));
+  QVERIFY(!model.status().hasFileCounts);
+  QCOMPARE(model.metrics(0).progress, 500);
+  json["received"] = 10000;
+  QVERIFY(model.update(json, 100));
+  QCOMPARE(model.metrics(100).progress, 999);
+  json["state"] = "completed";
+  QVERIFY(model.update(json, 200));
+  QCOMPARE(model.metrics(200).progress, 1000);
+}
+
+void FileTransferProgressModelTests::unknownKindDoesNotReplaceValidStatus()
+{
+  FileTransferProgressModel model;
+  QVERIFY(model.update(status(123), 0));
+  auto invalid = status(9000);
+  invalid["kind"] = "unsupported";
+  QVERIFY(!model.update(invalid, 100));
+  QCOMPARE(model.status().bytesDone, quint64(123));
+}
+
 QTEST_APPLESS_MAIN(FileTransferProgressModelTests)

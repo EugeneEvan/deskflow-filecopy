@@ -400,20 +400,19 @@ void MainWindow::connectSlots()
       &m_coreProcess, &CoreProcess::fileTransferAvailabilityChanged, m_fileTransferWidget,
       &FileTransferWidget::setRuntimeAvailability
   );
-  connect(&m_coreProcess, &CoreProcess::fileTransferClipboardChanged, this, [this] {
-    m_transferIndicator->clipboardChanged();
-    m_fileTransferWidget->clearClipboardResult();
-  });
-  connect(QApplication::clipboard(), &QClipboard::changed, this, [this](QClipboard::Mode mode) {
-    if (mode != QClipboard::Clipboard)
-      return;
+  const auto clipboardChanged = [this] {
 #ifdef Q_OS_WIN
-    // Ready can arrive before Qt dispatches our own clipboard notification.
+    // Ready can arrive before Qt or core IPC dispatches our publication notification.
     if (GetClipboardSequenceNumber() == m_successClipboardSequence)
       return;
 #endif
     m_transferIndicator->clipboardChanged();
     m_fileTransferWidget->clearClipboardResult();
+  };
+  connect(&m_coreProcess, &CoreProcess::fileTransferClipboardChanged, this, clipboardChanged);
+  connect(QApplication::clipboard(), &QClipboard::changed, this, [clipboardChanged](QClipboard::Mode mode) {
+    if (mode == QClipboard::Clipboard)
+      clipboardChanged();
   });
   connect(m_fileTransferWidget, &FileTransferWidget::cacheChanged, m_cacheStatusWidget, &CacheStatusWidget::refresh);
   connect(m_cacheStatusWidget, &CacheStatusWidget::manageRequested, this, [this] { openSettingsPage(true); });

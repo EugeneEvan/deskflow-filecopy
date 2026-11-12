@@ -88,7 +88,7 @@ FileTransferWidget::FileTransferWidget(QWidget *parent)
   m_timer.setInterval(250);
   connect(&m_timer, &QTimer::timeout, this, &FileTransferWidget::updateDisplay);
   connect(m_cancelButton, &QPushButton::clicked, this, [this] {
-    if (!m_model.status().active() || m_cancelling)
+    if (!m_model.status().active() || m_model.status().image() || m_cancelling)
       return;
     m_cancelling = true;
     updateDisplay();
@@ -119,6 +119,7 @@ void FileTransferWidget::setStatus(const QString &json)
       object.value(QStringLiteral("state")).toString() == m_invalidatedResultState)
     return;
   const auto previousId = m_model.status().id;
+  const auto previousKind = m_model.status().kind;
   const auto previousState = m_model.status().state;
   if (!m_model.update(document.object(), m_clock.elapsed())) {
     qWarning("invalid file transfer state or counters from core ipc");
@@ -130,8 +131,9 @@ void FileTransferWidget::setStatus(const QString &json)
     m_invalidatedResultId.clear();
     m_invalidatedResultState.clear();
   }
-  const bool changed = previousId != status.id || previousState != status.state;
+  const bool changed = previousId != status.id || previousKind != status.kind || previousState != status.state;
   m_interrupted = false;
+  m_interruptedImage = false;
   if (changed)
     m_cancelling = false;
   if (status.active()) {
@@ -145,7 +147,7 @@ void FileTransferWidget::setStatus(const QString &json)
   if (changed || !status.active())
     updateDisplay();
 
-  if (status.state == "ready" && (!m_hasReady || m_lastReadyId != status.id)) {
+  if (!status.image() && status.state == "ready" && (!m_hasReady || m_lastReadyId != status.id)) {
     m_hasReady = true;
     m_lastReadyId = status.id;
     Q_EMIT cacheChanged();
@@ -174,7 +176,8 @@ QString FileTransferWidget::detailText() const
 
 bool FileTransferWidget::runtimeUnavailable() const
 {
-  return m_runtimeReason == "agentStarting" || m_runtimeReason == "agentUnavailable";
+  return !m_model.status().image() && !m_interruptedImage &&
+         (m_runtimeReason == "agentStarting" || m_runtimeReason == "agentUnavailable");
 }
 
 void FileTransferWidget::clearClipboardResult()
@@ -202,6 +205,11 @@ void FileTransferWidget::setRuntimeAvailability(const QString &json)
   if (m_runtimeReason == nextReason)
     return;
   m_runtimeReason = nextReason;
+  // Images use the regular clipboard channel, independently of the file agent.
+  if (m_model.status().image() || m_interruptedImage) {
+    updateDisplay();
+    return;
+  }
   // Clear results from the old agent, but retain an interrupted task's failure
   // so successful agent recovery is not mistaken for a successful transfer.
   m_timer.stop();
@@ -222,6 +230,7 @@ void FileTransferWidget::setCoreStopped()
       updateDisplay();
     return;
   }
+  m_interruptedImage = m_model.status().image();
   m_model.reset();
   m_cancelling = false;
   m_interrupted = true;
@@ -264,14 +273,15 @@ void FileTransferWidget::updateDisplay()
 {
   const auto &status = m_model.status();
   const auto &state = status.state;
+  const bool image = status.image();
   const auto metrics = m_model.metrics(m_clock.elapsed());
   m_group->setTitle(tr("Current transfer"));
   m_cancelButton->setText(tr("Cancel transfer"));
-  m_cancelButton->setVisible(status.active());
-  m_cancelButton->setEnabled(status.active() && !m_cancelling);
+  m_cancelButton->setVisible(status.active() && !image);
+  m_cancelButton->setEnabled(status.active() && !image && !m_cancelling);
   m_progress->setValue(metrics.progress);
   m_progress->setFormat(QStringLiteral("%p%"));
-  m_progress->setTextVisible(!state.isEmpty());
+  m_progress->setTextVisible(!state.isEmpty() && (!image || status.bytesTotal > 0));
 
   QString message;
   QString detail;
@@ -282,8 +292,11 @@ void FileTransferWidget::updateDisplay()
             ? tr("Waiting for the signed-in desktop. File copying will recover automatically.")
             : tr("The file agent is unavailable. Retrying automatically; keyboard and mouse sharing can continue.");
   } else if (m_interrupted) {
-    message = tr("File transfer interrupted");
-    detail = tr("The connection stopped before the transfer finished. Reconnect, then copy the files again.");
+    message = m_interruptedImage ? tr("Image transfer interrupted") : tr("File transfer interrupted");
+    detail =
+        m_interruptedImage
+            ? tr("The connection stopped before the image transfer finished. Reconnect, then copy the image again.")
+            : tr("The connection stopped before the transfer finished. Reconnect, then copy the files again.");
   } else if (state.isEmpty()) {
     message = m_available ? tr("No active transfer") : tr("File copying is disabled");
     detail = m_available ? tr("Copy files or folders on either computer. Paste after the receiving computer is ready.")
@@ -292,29 +305,44 @@ void FileTransferWidget::updateDisplay()
     message = tr("Preparing files...");
     detail = tr("Scanning files before transfer. Speed and remaining time will appear after transfer starts.");
   } else if (status.transferring()) {
-    if (status.awaitingCompletion())
+    if (image)
+      message = state == "sending"            ? tr("Sending image")
+                : status.awaitingCompletion() ? tr("Publishing received image...")
+                                              : tr("Receiving image");
+    else if (status.awaitingCompletion())
       message = state == "sending" ? tr("Waiting for confirmation...") : tr("Checking received files...");
     else if (status.bytesTotal == 0)
       message =
           state == "sending" ? tr("Sending empty files and folders...") : tr("Receiving empty files and folders...");
     else
       message = state == "sending" ? tr("Sending files") : tr("Receiving files");
-    detail = state == "sending" ? tr("Wait until the receiving computer is ready before pasting.")
-                                : tr("Wait until the transfer finishes before pasting.");
+    detail = image ? tr("Wait until the receiving computer reports that the image is ready before pasting.")
+             : state == "sending" ? tr("Wait until the receiving computer is ready before pasting.")
+                                  : tr("Wait until the transfer finishes before pasting.");
   } else if (state == "ready") {
-    message = tr("Files ready to paste");
-    detail = tr("Files received. Press Ctrl+V in the destination folder to paste.");
+    message = image ? tr("Image received, ready to paste") : tr("Files ready to paste");
+    detail = image ? tr("Image received. Press Ctrl+V in the destination application to paste.")
+                   : tr("Files received. Press Ctrl+V in the destination folder to paste.");
   } else if (state == "completed") {
-    message = tr("Files sent");
-    detail = tr("Files sent. Paste on the receiving computer when it reports that files are ready.");
+    message = image ? tr("Image sent") : tr("Files sent");
+    detail = image ? tr("Local sending finished. Wait until the receiving computer reports that the image is ready.")
+                   : tr("Files sent. Paste on the receiving computer when it reports that files are ready.");
   } else if (state == "cancelled") {
     message = tr("File transfer cancelled");
     detail = status.error.isEmpty() ? tr("Copy the files again when you are ready to retry.") : status.error;
   } else {
-    message = tr("File transfer failed");
-    if (status.error == "User file agent unavailable; transfer cancelled")
+    message = image ? tr("Image transfer failed") : tr("File transfer failed");
+    if (image && status.error == "clipboardWriteFailed")
+      detail = tr("Could not write the received image to the clipboard. Copy the image again to retry.");
+    else if (image && status.error == "clipboardSendFailed")
+      detail = tr("Could not send the image. Check the connection, then copy the image again.");
+    else if (image && status.error == "clipboardTooLarge")
+      detail =
+          tr("The image exceeds the clipboard size limit. Copy a smaller image or increase the limit in the server "
+             "configuration.");
+    else if (!image && status.error == "User file agent unavailable; transfer cancelled")
       detail = tr("The file agent stopped. Copy the files again after it recovers.");
-    else if (status.error == "Connection closed")
+    else if (!image && status.error == "Connection closed")
       detail = tr("The connection stopped before the transfer finished. Reconnect, then copy the files again.");
     else
       detail = status.error.isEmpty() ? tr("The transfer could not finish. Check the connection and try copying again.")
@@ -324,7 +352,7 @@ void FileTransferWidget::updateDisplay()
     message = tr("Cancelling file transfer...");
 
   const bool showCounts = !state.isEmpty() && state != "preparing";
-  m_bytesLabel->setVisible(showCounts);
+  m_bytesLabel->setVisible(showCounts && (!image || status.bytesTotal > 0));
   m_filesLabel->setVisible(showCounts && status.hasFileCounts);
   m_bytesLabel->setText(tr("Size: %1 / %2").arg(formatBytes(status.bytesDone), formatBytes(status.bytesTotal)));
   if (status.filesTotal > 0)

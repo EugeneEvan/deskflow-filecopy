@@ -44,7 +44,10 @@ ServerProxy::ServerProxy(Client *client, deskflow::IStream *stream, IEventQueue 
     handleData();
   });
   m_events->addHandler(EventTypes::ClipboardSending, this, [this](const auto &e) {
-    ClipboardChunk::send(m_stream, e.getDataObject());
+    m_imageSend.send(m_stream, static_cast<ClipboardChunk *>(e.getDataObject()));
+  });
+  m_events->addHandler(EventTypes::StreamOutputFlushed, m_stream->getEventTarget(), [this](const auto &) {
+    m_imageSend.checkOutput(m_stream);
   });
 
   // send heartbeat
@@ -53,7 +56,11 @@ ServerProxy::ServerProxy(Client *client, deskflow::IStream *stream, IEventQueue 
 
 ServerProxy::~ServerProxy()
 {
+  // Existing output-error and disconnect handlers destroy this proxy before
+  // releasing the stream. Only an unfinished image becomes a failure.
+  m_imageSend.failed();
   setKeepAliveRate(-1.0);
+  m_events->removeHandler(EventTypes::StreamOutputFlushed, m_stream->getEventTarget());
   m_events->removeHandler(EventTypes::StreamInputReady, m_stream->getEventTarget());
   m_events->removeHandler(EventTypes::ClipboardSending, this);
 }

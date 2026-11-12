@@ -23,12 +23,17 @@ ClientProxy1_6::ClientProxy1_6(const std::string &name, deskflow::IStream *strea
       m_events(events)
 {
   m_events->addHandler(EventTypes::ClipboardSending, this, [this](const auto &e) {
-    ClipboardChunk::send(getStream(), e.getDataObject());
+    m_imageSend.send(getStream(), static_cast<ClipboardChunk *>(e.getDataObject()));
+  });
+  m_events->addHandler(EventTypes::StreamOutputFlushed, getStream()->getEventTarget(), [this](const auto &) {
+    m_imageSend.checkOutput(getStream());
   });
 }
 
 ClientProxy1_6::~ClientProxy1_6()
 {
+  m_imageSend.failed();
+  m_events->removeHandler(EventTypes::StreamOutputFlushed, getStream()->getEventTarget());
   m_events->removeHandler(EventTypes::ClipboardSending, this);
 }
 

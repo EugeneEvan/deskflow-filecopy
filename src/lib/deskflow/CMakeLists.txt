@@ -38,6 +38,8 @@ add_library(${lib_name} STATIC ${PLATFORM_CODE}
   Clipboard.h
   ClipboardChunk.cpp
   ClipboardChunk.h
+  ClipboardImageStatus.cpp
+  ClipboardImageStatus.h
   DeskflowException.cpp
   DeskflowException.h
   DisplayInvalidException.h

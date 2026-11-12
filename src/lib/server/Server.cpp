@@ -11,6 +11,7 @@
 #include "base/IEventQueue.h"
 #include "base/Log.h"
 #include "deskflow/AppUtil.h"
+#include "deskflow/ClipboardImageStatus.h"
 #include "deskflow/DeskflowException.h"
 #include "deskflow/FileTransferBridge.h"
 #include "deskflow/FileTransferProtocol.h"
@@ -1511,6 +1512,9 @@ void Server::onClipboardChanged(const BaseClientProxy *sender, ClipboardID id, u
 
   std::string data = current.marshall();
   if (data.size() > m_maximumClipboardSize * 1024) {
+    deskflow::clipboardimage::notify(
+        deskflow::clipboardimage::createStatus(id, data), QStringLiteral("failed"), QStringLiteral("clipboardTooLarge")
+    );
     LOG_WARN("not sending clipboard data, exceeds limit: %i KB", m_maximumClipboardSize);
     return;
   }

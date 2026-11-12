@@ -56,6 +56,7 @@ public:
 
   void setFacade(IMSWindowsClipboardFacade &facade);
   bool readSucceeded() const;
+  bool bitmapWriteSucceeded() const;
 
 private:
   void clearConverters();
@@ -73,6 +74,7 @@ private:
   mutable std::mutex m_mutex;
   mutable Time m_time;
   mutable bool m_readFailed = false;
+  mutable bool m_bitmapWriteSucceeded = false;
   ConverterList m_converters;
   static UINT s_ownershipFormat;
   IMSWindowsClipboardFacade *m_facade;

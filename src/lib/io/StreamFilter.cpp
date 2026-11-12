@@ -57,6 +57,11 @@ void StreamFilter::flush()
   getStream()->flush();
 }
 
+deskflow::IStream::OutputState StreamFilter::outputState() const
+{
+  return getStream()->outputState();
+}
+
 void StreamFilter::shutdownInput()
 {
   getStream()->shutdownInput();

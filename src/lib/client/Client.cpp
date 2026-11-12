@@ -19,6 +19,7 @@
 #include "common/NetworkProtocol.h"
 #include "common/Settings.h"
 #include "deskflow/Clipboard.h"
+#include "deskflow/ClipboardImageStatus.h"
 #include "deskflow/DeskflowException.h"
 #include "deskflow/FileTransferProtocol.h"
 #include "deskflow/IPlatformScreen.h"
@@ -435,6 +436,10 @@ void Client::sendClipboard(ClipboardID id)
     // marshall the data
     std::string data = clipboard.marshall();
     if (data.size() > m_maximumClipboardSize * 1024) {
+      deskflow::clipboardimage::notify(
+          deskflow::clipboardimage::createStatus(id, data), QStringLiteral("failed"),
+          QStringLiteral("clipboardTooLarge")
+      );
       LOG_WARN("not sending clipboard data, exceeds limit: %zu KB", m_maximumClipboardSize);
       return;
     }

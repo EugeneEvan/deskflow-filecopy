@@ -29,6 +29,9 @@ private Q_SLOTS:
   void failedOpenKeepsDestination();
   void emptyTextRemainsValid();
   void imageIsPublishedAsCanonicalDib();
+  void failedImageWriteIsReportedAndCanRetry();
+  void emptyImageIsNotReportedAsPublished();
+  void imageWriteResultResetsOnOpen();
 
 private:
   Log m_log;

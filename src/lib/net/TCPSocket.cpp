@@ -174,6 +174,14 @@ void TCPSocket::flush()
   }
 }
 
+deskflow::IStream::OutputState TCPSocket::outputState() const
+{
+  Lock lock(&m_mutex);
+  if (!m_connected || !m_writable)
+    return OutputState::Failed;
+  return m_flushed == true ? OutputState::Flushed : OutputState::Pending;
+}
+
 void TCPSocket::shutdownInput()
 {
   bool useNewJob = false;

@@ -22,4 +22,6 @@ private Q_SLOTS:
   void fileCountsAllowUnknownTotalAndEmptyFiles();
   void allBytesDoNotMeanReady();
   void counterRollbackStartsFreshSamples();
+  void imageStatusDoesNotExposeFileCounts();
+  void unknownKindDoesNotReplaceValidStatus();
 };

@@ -44,6 +44,11 @@ bool FileTransferProgressModel::Status::active() const
   return state == "preparing" || transferring();
 }
 
+bool FileTransferProgressModel::Status::image() const
+{
+  return kind == "image";
+}
+
 bool FileTransferProgressModel::Status::transferring() const
 {
   return state == "sending" || state == "receiving";
@@ -58,8 +63,11 @@ bool FileTransferProgressModel::update(const QJsonObject &json, qint64 nowMs)
 {
   Status next;
   next.id = json.value(QStringLiteral("id")).toString();
+  next.kind = json.value(QStringLiteral("kind")).toString(QStringLiteral("file"));
   next.state = json.value(QStringLiteral("state")).toString();
   next.error = json.value(QStringLiteral("error")).toString();
+  if (next.kind != "file" && next.kind != "image")
+    return false;
   if (!next.active() && next.state != "ready" && next.state != "completed" && next.state != "cancelled" &&
       next.state != "failed")
     return false;
@@ -68,9 +76,9 @@ bool FileTransferProgressModel::update(const QJsonObject &json, qint64 nowMs)
       !readCounter(json, QStringLiteral("filesDone"), next.filesDone) ||
       !readCounter(json, QStringLiteral("filesTotal"), next.filesTotal))
     return false;
-  next.hasFileCounts = json.contains(QStringLiteral("filesDone"));
+  next.hasFileCounts = !next.image() && json.contains(QStringLiteral("filesDone"));
 
-  const bool newSampleSeries = next.id != m_status.id || next.state != m_status.state ||
+  const bool newSampleSeries = next.id != m_status.id || next.kind != m_status.kind || next.state != m_status.state ||
                                next.bytesDone < m_status.bytesDone ||
                                (!m_samples.empty() && nowMs < m_samples.back().time);
   if (newSampleSeries || !next.transferring()) {

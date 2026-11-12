@@ -44,6 +44,15 @@ QProgressBar *progress(FileTransferWidget &widget)
 {
   return widget.findChild<QProgressBar *>(QStringLiteral("fileTransferProgress"));
 }
+
+QString imageStatus(const QString &state, quint64 done = 0, const QString &error = {})
+{
+  const QJsonObject json{
+      {"id", "image-a"},          {"kind", "image"}, {"state", state},
+      {"received", qint64(done)}, {"total", 10000},  {"error", error},
+  };
+  return QString::fromUtf8(QJsonDocument(json).toJson(QJsonDocument::Compact));
+}
 } // namespace
 
 void FileTransferWidgetTests::idleAndDisabledShowInstructions()
@@ -252,6 +261,132 @@ void FileTransferWidgetTests::errorsArePlainText()
   auto *detail = widget.findChild<QLabel *>(QStringLiteral("fileTransferDetail"));
   QCOMPARE(detail->text(), error);
   QCOMPARE(detail->textFormat(), Qt::PlainText);
+}
+
+void FileTransferWidgetTests::imageTransferHidesFileControls()
+{
+  FileTransferWidget widget;
+  QSignalSpy cancellations(&widget, &FileTransferWidget::cancelRequested);
+  widget.setStatus(imageStatus("sending", 5000));
+  QVERIFY(cancelButton(widget)->isHidden());
+  cancelButton(widget)->click();
+  QCOMPARE(cancellations.count(), 0);
+  QVERIFY(widget.findChild<QLabel *>(QStringLiteral("fileTransferFiles"))->isHidden());
+  QCOMPARE(widget.statusText(), FileTransferWidget::tr("Sending image"));
+  QCOMPARE(progress(widget)->value(), 500);
+  widget.setStatus(imageStatus("receiving", 10000));
+  QCOMPARE(widget.statusText(), FileTransferWidget::tr("Publishing received image..."));
+  QCOMPARE(progress(widget)->value(), 999);
+  QVERIFY(cancelButton(widget)->isHidden());
+}
+
+void FileTransferWidgetTests::imageCompletionDoesNotRefreshFileCache()
+{
+  FileTransferWidget widget;
+  QSignalSpy caches(&widget, &FileTransferWidget::cacheChanged);
+  widget.setStatus(imageStatus("ready", 10000));
+  QCOMPARE(caches.count(), 0);
+  QCOMPARE(widget.statusText(), FileTransferWidget::tr("Image received, ready to paste"));
+  QCOMPARE(progress(widget)->value(), 1000);
+  widget.clearClipboardResult();
+  widget.setStatus(imageStatus("ready", 10000));
+  QVERIFY(widget.transferStatus().state.isEmpty());
+  widget.setStatus(imageStatus("completed", 10000));
+  QCOMPARE(widget.statusText(), FileTransferWidget::tr("Image sent"));
+  QCOMPARE(
+      widget.detailText(),
+      FileTransferWidget::tr(
+          "Local sending finished. Wait until the receiving computer reports that the image is ready."
+      )
+  );
+  QCOMPARE(caches.count(), 0);
+  widget.setStatus(status("ready", 10000, 10000, "file-after-image"));
+  QCOMPARE(caches.count(), 1);
+}
+
+void FileTransferWidgetTests::imageTransferSurvivesFileAgentAvailabilityChanges()
+{
+  FileTransferWidget widget;
+  widget.setRuntimeAvailability(QStringLiteral(R"({"available":false,"reason":"agentStarting"})"));
+  widget.setStatus(imageStatus("receiving", 5000));
+  QVERIFY(!widget.runtimeUnavailable());
+  QCOMPARE(widget.statusText(), FileTransferWidget::tr("Receiving image"));
+  widget.setAvailable(false);
+  widget.setRuntimeAvailability(QStringLiteral(R"({"available":false,"reason":"agentUnavailable"})"));
+  QCOMPARE(widget.transferStatus().state, QStringLiteral("receiving"));
+  QCOMPARE(progress(widget)->value(), 500);
+  widget.setStatus(imageStatus("ready", 10000));
+  widget.setRuntimeAvailability(QStringLiteral(R"({"available":true,"reason":"available"})"));
+  QCOMPARE(widget.statusText(), FileTransferWidget::tr("Image received, ready to paste"));
+  widget.clearClipboardResult();
+  QCOMPARE(widget.statusText(), FileTransferWidget::tr("File copying is disabled"));
+}
+
+void FileTransferWidgetTests::imageFailurePreservesDetails()
+{
+  FileTransferWidget widget;
+  const QString error = QStringLiteral("<b>Image clipboard publication failed</b>");
+  widget.setStatus(imageStatus("failed", 10000, error));
+  QCOMPARE(widget.statusText(), FileTransferWidget::tr("Image transfer failed"));
+  auto *detail = widget.findChild<QLabel *>(QStringLiteral("fileTransferDetail"));
+  QCOMPARE(detail->text(), error);
+  QCOMPARE(detail->textFormat(), Qt::PlainText);
+  QVERIFY(!detail->isHidden());
+  QVERIFY(cancelButton(widget)->isHidden());
+}
+
+void FileTransferWidgetTests::imageFailureCodesHaveHelpfulDetails_data()
+{
+  QTest::addColumn<QString>("error");
+  QTest::addColumn<QString>("detail");
+  QTest::newRow(
+      "clipboard-publication"
+  ) << QStringLiteral("clipboardWriteFailed")
+    << FileTransferWidget::tr("Could not write the received image to the clipboard. Copy the image again to retry.");
+  QTest::newRow("network-send") << QStringLiteral("clipboardSendFailed")
+                                << FileTransferWidget::tr(
+                                       "Could not send the image. Check the connection, then copy the image again."
+                                   );
+  QTest::newRow("image-too-large") << QStringLiteral("clipboardTooLarge")
+                                   << FileTransferWidget::tr(
+                                          "The image exceeds the clipboard size limit. Copy a smaller image or "
+                                          "increase the limit in the server configuration."
+                                      );
+}
+
+void FileTransferWidgetTests::imageFailureCodesHaveHelpfulDetails()
+{
+  QFETCH(QString, error);
+  QFETCH(QString, detail);
+  FileTransferWidget widget;
+  widget.setStatus(imageStatus("failed", 0, error));
+  QCOMPARE(widget.detailText(), detail);
+  QCOMPARE(widget.statusText(), FileTransferWidget::tr("Image transfer failed"));
+}
+
+void FileTransferWidgetTests::imageUnknownSizeHidesByteCounts()
+{
+  FileTransferWidget widget;
+  widget.setStatus(QStringLiteral(R"({"id":"image-unknown","kind":"image","state":"receiving","received":0,"total":0})")
+  );
+  QVERIFY(widget.findChild<QLabel *>(QStringLiteral("fileTransferBytes"))->isHidden());
+  QVERIFY(!progress(widget)->isTextVisible());
+  QCOMPARE(widget.statusText(), FileTransferWidget::tr("Receiving image"));
+  widget.setStatus(QStringLiteral(R"({"id":"image-unknown","kind":"image","state":"ready","received":0,"total":0})"));
+  QVERIFY(widget.findChild<QLabel *>(QStringLiteral("fileTransferBytes"))->isHidden());
+  QCOMPARE(widget.statusText(), FileTransferWidget::tr("Image received, ready to paste"));
+  QCOMPARE(progress(widget)->value(), 1000);
+}
+
+void FileTransferWidgetTests::stoppedCoreInterruptsImageTransfer()
+{
+  FileTransferWidget widget;
+  widget.setStatus(imageStatus("receiving", 5000));
+  widget.setCoreStopped();
+  QCOMPARE(widget.statusText(), FileTransferWidget::tr("Image transfer interrupted"));
+  QVERIFY(widget.interrupted());
+  QVERIFY(cancelButton(widget)->isHidden());
+  QCOMPARE(progress(widget)->value(), 0);
 }
 
 QTEST_MAIN(FileTransferWidgetTests)

@@ -98,11 +98,18 @@ public:
   void write(HANDLE memory, UINT format) override
   {
     writes.push_back(format);
-    GlobalFree(memory);
+    if (!canWrite) {
+      GlobalFree(memory);
+      return;
+    }
+    writtenMemory.emplace_back(memory, &GlobalFree);
+    formats[format] = memory;
   }
 
   bool canOpen = true;
+  bool canWrite = true;
   std::map<UINT, HANDLE> formats;
+  std::vector<GlobalMemory> writtenMemory;
   mutable std::vector<UINT> reads;
   std::vector<UINT> writes;
   mutable int openCount = 0;
@@ -367,8 +374,61 @@ void MSWindowsClipboardImageTests::imageIsPublishedAsCanonicalDib()
   QVERIFY(destination.open(0));
   destination.add(IClipboard::Format::Bitmap, bytesFor(infoHeader()));
   destination.close();
+  QVERIFY(destination.bitmapWriteSucceeded());
   QCOMPARE(facade.writes, (std::vector<UINT>{CF_DIB}));
   QCOMPARE(MSWindowsClipboardBitmapConverter(CF_DIBV5).fromIClipboard(bytesFor(infoHeader())), nullptr);
+}
+
+void MSWindowsClipboardImageTests::failedImageWriteIsReportedAndCanRetry()
+{
+  MemoryClipboardFacade facade;
+  facade.canWrite = false;
+  MSWindowsClipboard destination(nullptr);
+  destination.setFacade(facade);
+  QVERIFY(destination.open(0));
+  destination.add(IClipboard::Format::Bitmap, bytesFor(infoHeader()));
+  destination.close();
+  QVERIFY(!destination.bitmapWriteSucceeded());
+
+  facade.canWrite = true;
+  QVERIFY(destination.open(0));
+  destination.add(IClipboard::Format::Bitmap, bytesFor(infoHeader()));
+  destination.close();
+  QVERIFY(destination.bitmapWriteSucceeded());
+
+  // An older image handle must not make a later failed publication succeed.
+  facade.canWrite = false;
+  QVERIFY(destination.open(0));
+  destination.add(IClipboard::Format::Bitmap, bytesFor(infoHeader()));
+  destination.close();
+  QVERIFY(!destination.bitmapWriteSucceeded());
+}
+
+void MSWindowsClipboardImageTests::emptyImageIsNotReportedAsPublished()
+{
+  MemoryClipboardFacade facade;
+  MSWindowsClipboard destination(nullptr);
+  destination.setFacade(facade);
+  QVERIFY(destination.open(0));
+  destination.add(IClipboard::Format::Bitmap, bytesFor(infoHeader()));
+  QVERIFY(destination.bitmapWriteSucceeded());
+  destination.add(IClipboard::Format::Bitmap, "");
+  destination.close();
+  QVERIFY(!destination.bitmapWriteSucceeded());
+}
+
+void MSWindowsClipboardImageTests::imageWriteResultResetsOnOpen()
+{
+  MemoryClipboardFacade facade;
+  MSWindowsClipboard destination(nullptr);
+  destination.setFacade(facade);
+  QVERIFY(destination.open(0));
+  destination.add(IClipboard::Format::Bitmap, bytesFor(infoHeader()));
+  destination.close();
+  QVERIFY(destination.bitmapWriteSucceeded());
+  QVERIFY(destination.open(0));
+  destination.close();
+  QVERIFY(!destination.bitmapWriteSucceeded());
 }
 
 QTEST_GUILESS_MAIN(MSWindowsClipboardImageTests)

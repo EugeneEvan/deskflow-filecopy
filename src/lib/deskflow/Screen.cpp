@@ -8,6 +8,7 @@
 #include "deskflow/Screen.h"
 #include "base/IEventQueue.h"
 #include "base/Log.h"
+#include "deskflow/ClipboardImageStatus.h"
 #include "deskflow/IPlatformScreen.h"
 
 #include <QProcess>
@@ -206,7 +207,13 @@ void Screen::warpCursor(int32_t x, int32_t y)
 
 void Screen::setClipboard(ClipboardID id, const IClipboard *clipboard)
 {
-  m_screen->setClipboard(id, clipboard);
+  const auto status = clipboardimage::createStatus(id, clipboard);
+  clipboardimage::notify(status, QStringLiteral("receiving"));
+  const bool published = m_screen->setClipboard(id, clipboard);
+  clipboardimage::notify(
+      status, published ? QStringLiteral("ready") : QStringLiteral("failed"),
+      published ? QString() : QStringLiteral("clipboardWriteFailed")
+  );
 }
 
 void Screen::grabClipboard(ClipboardID id)

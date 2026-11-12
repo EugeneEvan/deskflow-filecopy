@@ -6,15 +6,21 @@
  */
 
 #include "ClipboardChunksTests.h"
+#include "MockEventQueue.h"
 
+#include "deskflow/Clipboard.h"
 #include "deskflow/ClipboardChunk.h"
+#include "deskflow/ClipboardImageStatus.h"
 #include "deskflow/ProtocolTypes.h"
 #include "deskflow/ProtocolUtil.h"
+#include "deskflow/StreamChunker.h"
 #include "io/IStream.h"
 
 #include <algorithm>
 #include <cstring>
 #include <deque>
+#include <memory>
+#include <vector>
 
 namespace {
 
@@ -151,6 +157,51 @@ private:
   bool m_outputShutdown = false;
 };
 
+class AsyncWriteStream : public BufferWriteStream
+{
+public:
+  void write(const void *buffer, uint32_t size) override
+  {
+    ++writeCalls;
+    // Matches TCPSocket: rejection generates an event, rather than throwing.
+    if (state == OutputState::Failed)
+      return;
+    BufferWriteStream::write(buffer, size);
+    if (state != OutputState::Unknown)
+      state = OutputState::Pending;
+  }
+  void flush() override
+  {
+    ++blockingFlushCalls;
+  }
+  OutputState outputState() const override
+  {
+    return state;
+  }
+
+  OutputState state = OutputState::Flushed;
+  int writeCalls = 0;
+  int blockingFlushCalls = 0;
+};
+
+std::unique_ptr<ClipboardChunk> imageSendChunk(bool end = true)
+{
+  std::unique_ptr<ClipboardChunk> chunk(end ? ClipboardChunk::end(0, 7) : ClipboardChunk::start(0, 7, "4"));
+  chunk->imageProgress = {{"id", "image-test"}, {"kind", "image"}, {"received", end ? 4 : 0}, {"total", 4}};
+  return chunk;
+}
+
+struct ImageSendCapture
+{
+  std::vector<QJsonObject> statuses;
+  deskflow::clipboardimage::SendTracker tracker{[this](QJsonObject status, const QString &state, const QString &error) {
+    status.insert("state", state);
+    if (!error.isEmpty())
+      status.insert("error", error);
+    statuses.push_back(status);
+  }};
+};
+
 std::string encodeClipboardMsg(ClipboardID id, uint32_t seq, uint8_t mark, const std::string &data)
 {
   BufferWriteStream stream;
@@ -164,6 +215,209 @@ std::string encodeClipboardMsg(ClipboardID id, uint32_t seq, uint8_t mark, const
 void ClipboardChunksTests::initTestCase()
 {
   m_log.setFilter(LogLevel::Level::Debug);
+}
+
+void ClipboardChunksTests::imageStatusRecognizesBrowserClipboardWithoutIncludingContents()
+{
+  Clipboard clipboard;
+  QVERIFY(clipboard.open(0));
+  clipboard.add(IClipboard::Format::HTML, "<img src='private-source'>");
+  clipboard.add(IClipboard::Format::Bitmap, "private-pixels");
+  clipboard.close();
+  const auto data = clipboard.marshall(false);
+  const auto status = deskflow::clipboardimage::createStatus(kClipboardClipboard, data);
+  QCOMPARE(status.value("kind").toString(), QString("image"));
+  QVERIFY(status.value("id").toString().startsWith("image-"));
+  QCOMPARE(status.value("total").toInteger(), qint64(data.size()));
+  QCOMPARE(status.value("received").toInteger(), qint64(0));
+  QCOMPARE(status.size(), 4);
+  const auto local = deskflow::clipboardimage::createStatus(kClipboardClipboard, &clipboard);
+  QCOMPARE(local.value("kind").toString(), QString("image"));
+  QVERIFY(local.value("id") != status.value("id"));
+}
+
+void ClipboardChunksTests::imageSendWaitsForCurrentOutputToFlush()
+{
+  AsyncWriteStream stream;
+  ImageSendCapture capture;
+  auto chunk = imageSendChunk();
+  capture.tracker.send(&stream, chunk.get());
+  QCOMPARE(capture.statuses.size(), size_t(1));
+  QCOMPARE(capture.statuses.back().value("state").toString(), QString("sending"));
+  // A queued notification from an earlier socket flush is insufficient while
+  // the newly written DataEnd packet is still buffered.
+  capture.tracker.checkOutput(&stream);
+  QCOMPARE(capture.statuses.size(), size_t(1));
+  stream.state = deskflow::IStream::OutputState::Flushed;
+  capture.tracker.checkOutput(&stream);
+  QCOMPARE(capture.statuses.size(), size_t(2));
+  QCOMPARE(capture.statuses.back().value("state").toString(), QString("completed"));
+  capture.tracker.checkOutput(&stream);
+  capture.tracker.failed();
+  QCOMPARE(capture.statuses.size(), size_t(2));
+  QCOMPARE(stream.blockingFlushCalls, 0);
+}
+
+void ClipboardChunksTests::imageSendRejectsNonThrowingWriteFailure()
+{
+  AsyncWriteStream stream;
+  stream.state = deskflow::IStream::OutputState::Failed;
+  ImageSendCapture capture;
+  auto chunk = imageSendChunk();
+  capture.tracker.send(&stream, chunk.get());
+  QVERIFY(stream.writeCalls > 0);
+  QVERIFY(stream.str().empty());
+  QCOMPARE(capture.statuses.back().value("state").toString(), QString("failed"));
+  QCOMPARE(capture.statuses.back().value("error").toString(), QString("clipboardSendFailed"));
+  for (const auto &status : capture.statuses)
+    QVERIFY(status.value("state").toString() != "completed");
+  stream.state = deskflow::IStream::OutputState::Flushed;
+  const auto count = capture.statuses.size();
+  capture.tracker.checkOutput(&stream);
+  QCOMPARE(capture.statuses.size(), count);
+  QCOMPARE(stream.blockingFlushCalls, 0);
+}
+
+void ClipboardChunksTests::imageSendDisconnectFailsOnlyPendingTransfer()
+{
+  AsyncWriteStream stream;
+  ImageSendCapture capture;
+  auto chunk = imageSendChunk();
+  capture.tracker.send(&stream, chunk.get());
+  capture.tracker.failed();
+  QCOMPARE(capture.statuses.back().value("state").toString(), QString("failed"));
+  QCOMPARE(capture.statuses.back().value("error").toString(), QString("clipboardSendFailed"));
+  const auto count = capture.statuses.size();
+  capture.tracker.failed();
+  QCOMPARE(capture.statuses.size(), count);
+  capture.tracker.send(&stream, chunk.get());
+  stream.state = deskflow::IStream::OutputState::Flushed;
+  capture.tracker.checkOutput(&stream);
+  const auto completedCount = capture.statuses.size();
+  capture.tracker.failed();
+  QCOMPARE(capture.statuses.size(), completedCount);
+  QCOMPARE(capture.statuses.back().value("state").toString(), QString("completed"));
+}
+
+void ClipboardChunksTests::imageSendUnknownOutputCannotClaimSuccess()
+{
+  AsyncWriteStream stream;
+  stream.state = deskflow::IStream::OutputState::Unknown;
+  ImageSendCapture capture;
+  auto chunk = imageSendChunk();
+  capture.tracker.send(&stream, chunk.get());
+  capture.tracker.checkOutput(&stream);
+  QCOMPARE(capture.statuses.size(), size_t(1));
+  QCOMPARE(capture.statuses.back().value("state").toString(), QString("sending"));
+  QCOMPARE(stream.blockingFlushCalls, 0);
+}
+
+void ClipboardChunksTests::imageSendIgnoresFlushBeforeEndChunk()
+{
+  AsyncWriteStream stream;
+  ImageSendCapture capture;
+  auto chunk = imageSendChunk(false);
+  capture.tracker.send(&stream, chunk.get());
+  stream.state = deskflow::IStream::OutputState::Flushed;
+  capture.tracker.checkOutput(&stream);
+  QCOMPARE(capture.statuses.size(), size_t(1));
+  QCOMPARE(capture.statuses.back().value("state").toString(), QString("sending"));
+  chunk = imageSendChunk();
+  capture.tracker.send(&stream, chunk.get());
+  QCOMPARE(capture.statuses.back().value("state").toString(), QString("sending"));
+  stream.state = deskflow::IStream::OutputState::Flushed;
+  capture.tracker.checkOutput(&stream);
+  QCOMPARE(capture.statuses.back().value("state").toString(), QString("completed"));
+}
+
+void ClipboardChunksTests::imageStatusIgnoresTextFilesAndSelection()
+{
+  Clipboard clipboard;
+  QVERIFY(clipboard.open(0));
+  clipboard.add(IClipboard::Format::Text, "text-only");
+  clipboard.close();
+  QVERIFY(deskflow::clipboardimage::createStatus(kClipboardClipboard, clipboard.marshall()).isEmpty());
+  QVERIFY(deskflow::clipboardimage::createStatus(kClipboardClipboard, &clipboard).isEmpty());
+  QVERIFY(clipboard.open(0));
+  clipboard.add(IClipboard::Format::Bitmap, "pixels");
+  clipboard.add(IClipboard::Format::Files, "file-selection");
+  clipboard.close();
+  QVERIFY(deskflow::clipboardimage::createStatus(kClipboardClipboard, clipboard.marshall()).isEmpty());
+  QVERIFY(deskflow::clipboardimage::createStatus(kClipboardClipboard, &clipboard).isEmpty());
+  QVERIFY(deskflow::clipboardimage::createStatus(kClipboardSelection, clipboard.marshall(false)).isEmpty());
+}
+
+void ClipboardChunksTests::imagePublicationTracksWindowsSelectionAlias()
+{
+  Clipboard clipboard;
+  QVERIFY(clipboard.open(0));
+  clipboard.add(IClipboard::Format::Bitmap, "pixels");
+  clipboard.close();
+  // Selection and clipboard share the native clipboard on Windows. Each actual
+  // publication must report ready, including the later selection publication.
+  const auto status = deskflow::clipboardimage::createStatus(kClipboardSelection, &clipboard);
+#ifdef Q_OS_WIN
+  QCOMPARE(status.value("kind").toString(), QString("image"));
+#else
+  QVERIFY(status.isEmpty());
+#endif
+  // Sending still reports only the primary clipboard to avoid duplicate progress.
+  QVERIFY(deskflow::clipboardimage::createStatus(kClipboardSelection, clipboard.marshall(false)).isEmpty());
+  QVERIFY(deskflow::clipboardimage::createStatus(kClipboardEnd, &clipboard).isEmpty());
+}
+
+void ClipboardChunksTests::imageStatusRejectsTruncatedPayload()
+{
+  Clipboard clipboard;
+  QVERIFY(clipboard.open(0));
+  clipboard.add(IClipboard::Format::Bitmap, "pixels");
+  clipboard.close();
+  const auto data = clipboard.marshall(false);
+  QVERIFY(!deskflow::clipboardimage::createStatus(kClipboardClipboard, data).isEmpty());
+  for (size_t size = 0; size < data.size(); ++size)
+    QVERIFY(
+        deskflow::clipboardimage::createStatus(kClipboardClipboard, std::string_view(data).substr(0, size)).isEmpty()
+    );
+}
+
+void ClipboardChunksTests::imageProgressDoesNotChangeClipboardWireData()
+{
+  class CaptureQueue : public MockEventQueue
+  {
+  public:
+    void addEvent(Event &&event) override
+    {
+      chunks.emplace_back(static_cast<ClipboardChunk *>(event.getDataObject()));
+    }
+    std::vector<std::unique_ptr<ClipboardChunk>> chunks;
+  } events;
+  Clipboard clipboard;
+  QVERIFY(clipboard.open(0));
+  clipboard.add(IClipboard::Format::Bitmap, std::string(600 * 1024, 'x'));
+  clipboard.close();
+  const auto data = clipboard.marshall(false);
+  StreamChunker::sendClipboard(data, data.size(), kClipboardClipboard, 7, &events, nullptr);
+  QCOMPARE(events.chunks.size(), size_t(4));
+  const auto id = events.chunks.front()->imageProgress.value("id").toString();
+  QVERIFY(!id.isEmpty());
+  QCOMPARE(events.chunks.front()->imageProgress.value("received").toInteger(), qint64(0));
+  QCOMPARE(events.chunks[1]->imageProgress.value("received").toInteger(), qint64(512 * 1024));
+  QCOMPARE(events.chunks.back()->imageProgress.value("received").toInteger(), qint64(data.size()));
+  BufferWriteStream actual;
+  for (const auto &chunk : events.chunks) {
+    QCOMPARE(chunk->imageProgress.value("id").toString(), id);
+    ClipboardChunk::send(&actual, chunk.get());
+  }
+  BufferWriteStream expected;
+  auto size = std::to_string(data.size());
+  auto first = data.substr(0, 512 * 1024);
+  auto second = data.substr(512 * 1024);
+  std::string empty;
+  ProtocolUtil::writef(&expected, kMsgDClipboard, 0, 7, ChunkType::DataStart, &size);
+  ProtocolUtil::writef(&expected, kMsgDClipboard, 0, 7, ChunkType::DataChunk, &first);
+  ProtocolUtil::writef(&expected, kMsgDClipboard, 0, 7, ChunkType::DataChunk, &second);
+  ProtocolUtil::writef(&expected, kMsgDClipboard, 0, 7, ChunkType::DataEnd, &empty);
+  QCOMPARE(actual.str(), expected.str());
 }
 
 void ClipboardChunksTests::startFormatData()

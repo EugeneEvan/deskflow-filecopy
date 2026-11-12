@@ -89,6 +89,9 @@ bool MSWindowsClipboard::empty()
 
 void MSWindowsClipboard::add(Format format, const std::string &data)
 {
+  if (format == Format::Bitmap) {
+    m_bitmapWriteSucceeded = false;
+  }
   // exit early if there is no data to prevent spurious "failed to convert clipboard data" errors
   if (data.empty()) {
     LOG_DEBUG("not adding 0 bytes to clipboard format: %d", format);
@@ -105,6 +108,11 @@ void MSWindowsClipboard::add(Format format, const std::string &data)
       if (win32Data != nullptr) {
         LOG_DEBUG("add %d bytes to clipboard format: %d", data.size(), format);
         m_facade->write(win32Data, converter->getWin32Format());
+        if (format == Format::Bitmap) {
+          // Confirm publication while the clipboard is still open. A failed
+          // write frees the handle, so compare it without accessing its data.
+          m_bitmapWriteSucceeded = m_facade->read(converter->getWin32Format()) == win32Data;
+        }
         if (format == Format::Files && GetClipboardData(CF_HDROP) == win32Data) {
           // Cached files are always copied; Explorer must never move them.
           const UINT effectFormat = RegisterClipboardFormat(CFSTR_PREFERREDDROPEFFECT);
@@ -154,6 +162,7 @@ bool MSWindowsClipboard::open(Time time) const
       std::scoped_lock lock{m_mutex};
       m_time = time;
       m_readFailed = false;
+      m_bitmapWriteSucceeded = false;
       return true;
     }
 
@@ -220,6 +229,11 @@ std::string MSWindowsClipboard::get(Format format) const
 bool MSWindowsClipboard::readSucceeded() const
 {
   return !m_readFailed;
+}
+
+bool MSWindowsClipboard::bitmapWriteSucceeded() const
+{
+  return m_bitmapWriteSucceeded;
 }
 
 void MSWindowsClipboard::clearConverters()

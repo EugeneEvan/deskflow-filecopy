@@ -10,6 +10,7 @@
 #include "base/IEventQueue.h"
 #include "base/Log.h"
 #include "deskflow/ClipboardChunk.h"
+#include "deskflow/ClipboardImageStatus.h"
 
 static const size_t g_chunkSize = 512 * 1024; // 512kb
 
@@ -17,9 +18,11 @@ void StreamChunker::sendClipboard(
     const std::string_view &data, size_t size, ClipboardID id, uint32_t sequence, IEventQueue *events, void *eventTarget
 )
 {
+  const auto imageStatus = deskflow::clipboardimage::createStatus(id, data.substr(0, size));
   // send first message (data size)
   std::string dataSize = QString::number(size).toStdString();
   ClipboardChunk *sizeMessage = ClipboardChunk::start(id, sequence, dataSize);
+  sizeMessage->imageProgress = imageStatus;
 
   events->addEvent(Event(EventTypes::ClipboardSending, eventTarget, sizeMessage));
 
@@ -35,6 +38,10 @@ void StreamChunker::sendClipboard(
 
     std::string chunk(data.substr(sentLength, chunkSize).data(), chunkSize);
     ClipboardChunk *dataChunk = ClipboardChunk::data(id, sequence, chunk);
+    if (!imageStatus.isEmpty()) {
+      dataChunk->imageProgress = imageStatus;
+      dataChunk->imageProgress.insert(QStringLiteral("received"), qint64(sentLength + chunkSize));
+    }
 
     events->addEvent(Event(EventTypes::ClipboardSending, eventTarget, dataChunk));
 
@@ -46,6 +53,10 @@ void StreamChunker::sendClipboard(
 
   // send last message
   ClipboardChunk *end = ClipboardChunk::end(id, sequence);
+  if (!imageStatus.isEmpty()) {
+    end->imageProgress = imageStatus;
+    end->imageProgress.insert(QStringLiteral("received"), qint64(size));
+  }
 
   events->addEvent(Event(EventTypes::ClipboardSending, eventTarget, end));
 

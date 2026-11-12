@@ -74,6 +74,7 @@ private:
   bool m_available = false;
   bool m_cancelling = false;
   bool m_interrupted = false;
+  bool m_interruptedImage = false;
 };
 
 } // namespace deskflow::gui

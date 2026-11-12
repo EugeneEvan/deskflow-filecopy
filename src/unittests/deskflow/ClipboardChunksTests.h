@@ -24,6 +24,16 @@ private Q_SLOTS:
   void imageSizedHeadersRespectReceiveLimit();
   void assembleRecoversAfterRejectedSize();
   void largeClipboardAssemblesAcrossChunks();
+  void imageStatusRecognizesBrowserClipboardWithoutIncludingContents();
+  void imageStatusIgnoresTextFilesAndSelection();
+  void imageStatusRejectsTruncatedPayload();
+  void imagePublicationTracksWindowsSelectionAlias();
+  void imageProgressDoesNotChangeClipboardWireData();
+  void imageSendWaitsForCurrentOutputToFlush();
+  void imageSendRejectsNonThrowingWriteFailure();
+  void imageSendDisconnectFailsOnlyPendingTransfer();
+  void imageSendUnknownOutputCannotClaimSuccess();
+  void imageSendIgnoresFlushBeforeEndChunk();
 
 private:
   Log m_log;

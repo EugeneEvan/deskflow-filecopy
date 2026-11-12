@@ -2049,6 +2049,62 @@ Enabling this setting will disable the server config GUI.</source>
         <translation>当前传输</translation>
     </message>
     <message>
+        <source>Sending image</source>
+        <translation>正在发送图片</translation>
+    </message>
+    <message>
+        <source>Receiving image</source>
+        <translation>正在接收图片</translation>
+    </message>
+    <message>
+        <source>Publishing received image...</source>
+        <translation>正在将图片写入剪贴板…</translation>
+    </message>
+    <message>
+        <source>Wait until the receiving computer reports that the image is ready before pasting.</source>
+        <translation>请等待接收端提示图片就绪后再粘贴。</translation>
+    </message>
+    <message>
+        <source>Image received, ready to paste</source>
+        <translation>图片已接收，可以粘贴</translation>
+    </message>
+    <message>
+        <source>Image received. Press Ctrl+V in the destination application to paste.</source>
+        <translation>图片已接收，请在目标应用中按 Ctrl+V 粘贴。</translation>
+    </message>
+    <message>
+        <source>Image sent</source>
+        <translation>图片已发送</translation>
+    </message>
+    <message>
+        <source>Local sending finished. Wait until the receiving computer reports that the image is ready.</source>
+        <translation>本地发送流程已结束，请等待接收端提示图片就绪后再粘贴。</translation>
+    </message>
+    <message>
+        <source>Image transfer failed</source>
+        <translation>图片传输失败</translation>
+    </message>
+    <message>
+        <source>Could not write the received image to the clipboard. Copy the image again to retry.</source>
+        <translation>无法将接收的图片写入剪贴板，请重新复制图片后重试。</translation>
+    </message>
+    <message>
+        <source>Could not send the image. Check the connection, then copy the image again.</source>
+        <translation>图片发送失败，请检查连接后再次复制图片。</translation>
+    </message>
+    <message>
+        <source>The image exceeds the clipboard size limit. Copy a smaller image or increase the limit in the server configuration.</source>
+        <translation>图片超过剪贴板大小限制，请复制更小的图片，或在“配置服务器”中调高上限。</translation>
+    </message>
+    <message>
+        <source>Image transfer interrupted</source>
+        <translation>图片传输已中断</translation>
+    </message>
+    <message>
+        <source>The connection stopped before the image transfer finished. Reconnect, then copy the image again.</source>
+        <translation>图片传输尚未完成，连接已停止。请重新连接后再次复制图片。</translation>
+    </message>
+    <message>
         <source>Cancel transfer</source>
         <translation>取消传输</translation>
     </message>

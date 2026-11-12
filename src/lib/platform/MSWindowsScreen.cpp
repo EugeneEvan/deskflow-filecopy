@@ -344,8 +344,12 @@ bool MSWindowsScreen::setClipboard(ClipboardID, const IClipboard *src)
   }
   MSWindowsClipboard dst(m_window);
   if (src != nullptr) {
+    if (!src->open(0))
+      return false;
+    const bool bitmap = src->has(IClipboard::Format::Bitmap);
+    src->close();
     // save clipboard data
-    return Clipboard::copy(&dst, src);
+    return Clipboard::copy(&dst, src) && (!bitmap || dst.bitmapWriteSucceeded());
   } else {
     // assert clipboard ownership
     if (!dst.open(0)) {
