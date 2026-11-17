@@ -52,7 +52,8 @@ private:
   HANDLE m_stdError;
   HANDLE m_outputPipe = nullptr;
   HANDLE m_errorPipe = nullptr;
-  PROCESS_INFORMATION m_info;
+  // Session-token lookup may fail before a start method initializes the handles.
+  PROCESS_INFORMATION m_info{};
   BOOL m_createProcessResult = FALSE;
 };
 

@@ -10,12 +10,30 @@
 
 #include <QProcess>
 #include <QTest>
+#include <array>
 #include <future>
+#include <memory>
 
 class MSWindowsProcessIsolationTests : public QObject
 {
   Q_OBJECT
 private Q_SLOTS:
+  void unstartedProcessHasNoShutdownTarget()
+  {
+    using deskflow::platform::MSWindowsProcess;
+    // A login-session token lookup can fail before either start method runs.
+    // Reused storage must not turn that unstarted object into a shutdown target.
+    alignas(MSWindowsProcess) std::array<unsigned char, sizeof(MSWindowsProcess)> storage;
+    storage.fill(0xa5);
+    auto *process = std::construct_at(reinterpret_cast<MSWindowsProcess *>(storage.data()), L"unused");
+    const auto info = process->info();
+    std::destroy_at(process);
+    QCOMPARE(info.hProcess, HANDLE(nullptr));
+    QCOMPARE(info.hThread, HANDLE(nullptr));
+    QCOMPARE(info.dwProcessId, DWORD(0));
+    QCOMPARE(info.dwThreadId, DWORD(0));
+  }
+
   void isolatedShutdownDoesNotBroadcastAndWaitsForExit()
   {
     // Never inspect/reset/signal a close event belonging to a real Deskflow core.
