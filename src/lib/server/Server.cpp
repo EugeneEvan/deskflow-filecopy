@@ -1233,7 +1233,7 @@ void Server::handleClipboardGrabbed(const Event &event, BaseClientProxy *grabber
   clipboard.m_clipboardSeqNum = info->m_sequenceNumber;
   clipboard.m_clipboardPending = true;
 
-  if (info->m_id == kClipboardClipboard) {
+  if (grabber == m_primaryClient && info->m_id == kClipboardClipboard) {
     for (const auto &[name, peer] : m_clients) {
       if (auto *transfer = dynamic_cast<ClientProxyFileTransfer *>(peer))
         transfer->sourceClipboardChanged();
@@ -1268,12 +1268,12 @@ void Server::handleClipboardGrabbed(const Event &event, BaseClientProxy *grabber
     if (!m_primaryClient->getClipboard(info->m_id, &selection))
       return;
     if (deskflow::clipboardimage::isImage(&selection)) {
-      onClipboardChanged(m_primaryClient, info->m_id, clipboard.m_clipboardSeqNum);
+      onClipboardChanged(m_primaryClient, info->m_id, clipboard.m_clipboardSeqNum, &selection);
     } else if (canTransferFiles() && deskflow::filetransfer::containsFiles(&selection)) {
       for (const auto &[name, peer] : m_clients) {
         auto *transfer = dynamic_cast<ClientProxyFileTransfer *>(peer);
         if (transfer != nullptr && transfer->canTransferFiles()) {
-          onClipboardChanged(m_primaryClient, info->m_id, clipboard.m_clipboardSeqNum);
+          onClipboardChanged(m_primaryClient, info->m_id, clipboard.m_clipboardSeqNum, &selection);
           transfer->setClipboard(info->m_id, &clipboard.m_clipboard);
         }
       }
@@ -1505,7 +1505,9 @@ void Server::handleLockCursorToScreenEvent(const Event &event)
   }
 }
 
-void Server::onClipboardChanged(const BaseClientProxy *sender, ClipboardID id, uint32_t seqNum)
+void Server::onClipboardChanged(
+    const BaseClientProxy *sender, ClipboardID id, uint32_t seqNum, const Clipboard *snapshot
+)
 {
   ClipboardInfo &clipboard = m_clipboards[id];
 
@@ -1523,14 +1525,16 @@ void Server::onClipboardChanged(const BaseClientProxy *sender, ClipboardID id, u
     return;
   }
 
-  // get data
+  // Only prefetch supplies the current event's snapshot. Screen switching and
+  // remote clipboard updates still read the sender after ownership validation.
   Clipboard current;
-  if (!sender->getClipboard(id, &current)) {
+  if (snapshot == nullptr && !sender->getClipboard(id, &current)) {
     LOG_WARN("failed to read screen clipboard; keeping previous server clipboard state");
     return;
   }
+  const Clipboard &content = snapshot != nullptr ? *snapshot : current;
 
-  std::string data = current.marshall();
+  std::string data = content.marshall();
   if (data.size() > m_maximumClipboardSize * 1024) {
     deskflow::clipboardimage::notify(
         deskflow::clipboardimage::createStatus(id, data), QStringLiteral("failed"), QStringLiteral("clipboardTooLarge")
@@ -1550,7 +1554,7 @@ void Server::onClipboardChanged(const BaseClientProxy *sender, ClipboardID id, u
 
   // got new data
   LOG_INFO("screen \"%s\" updated clipboard %d", clipboard.m_clipboardOwner.c_str(), id);
-  Clipboard::copy(&clipboard.m_clipboard, &current);
+  Clipboard::copy(&clipboard.m_clipboard, &content);
   clipboard.m_clipboardData = data;
 
   // tell all clients except the sender that the clipboard is dirty

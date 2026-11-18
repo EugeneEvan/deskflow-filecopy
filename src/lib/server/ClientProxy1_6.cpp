@@ -41,6 +41,7 @@ void ClientProxy1_6::setClipboard(ClipboardID id, const IClipboard *clipboard)
 {
   // ignore if this clipboard is already clean
   if (m_clipboard[id].m_dirty) {
+    const auto generation = m_imageSend.begin(id);
     // this clipboard is now clean
     m_clipboard[id].m_dirty = false;
     Clipboard::copy(&m_clipboard[id].m_clipboard, clipboard);
@@ -53,8 +54,22 @@ void ClientProxy1_6::setClipboard(ClipboardID id, const IClipboard *clipboard)
     size_t size = data.size();
     LOG_DEBUG("sending clipboard %d to \"%s\"", id, getName().c_str());
 
-    StreamChunker::sendClipboard(data, size, id, 0, m_events, this);
+    StreamChunker::sendClipboard(data, size, id, 0, m_events, this, generation);
   }
+}
+
+void ClientProxy1_6::grabClipboard(ClipboardID id)
+{
+  m_imageSend.cancel(id);
+  ClientProxy1_5::grabClipboard(id);
+}
+
+void ClientProxy1_6::setClipboardDirty(ClipboardID id, bool dirty)
+{
+  // The server marks an owner clean only after accepting its sequence and owner.
+  if (!dirty)
+    m_imageSend.cancel(id);
+  ClientProxy1_5::setClipboardDirty(id, dirty);
 }
 
 bool ClientProxy1_6::recvClipboard()

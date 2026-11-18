@@ -24,12 +24,14 @@
 #include "deskflow/ScreenException.h"
 #include "deskflow/WindowsFileAgentTransport.h"
 #include "platform/MSWindowsClipboard.h"
+#include "platform/MSWindowsClipboardBitmapConverter.h"
 #include "platform/MSWindowsDesks.h"
 #include "platform/MSWindowsEventQueueBuffer.h"
 #include "platform/MSWindowsKeyState.h"
 #include "platform/MSWindowsScreenSaver.h"
 
 #include <Shlobj.h>
+#include <QScopeGuard>
 #include <algorithm>
 #include <comutil.h>
 #include <string.h>
@@ -451,28 +453,70 @@ bool MSWindowsScreen::getClipboard(ClipboardID, IClipboard *dst) const
   MSWindowsClipboard src(m_window);
   if (!src.open(0))
     return false;
+  auto close = qScopeGuard([&] { src.close(); });
   // Check visibility while holding the clipboard lock, then copy a complete
   // snapshot. A failed native read must not replace the caller's old state.
-  if (clipboardUnavailableToSystem()) {
-    src.close();
+  if (clipboardUnavailableToSystem())
     return false;
-  }
   Clipboard snapshot;
   snapshot.open(0);
+  auto closeSnapshot = qScopeGuard([&] { snapshot.close(); });
   // PNG paths supplement a received image only on this computer. Keep them
   // out of the wire/logical clipboard when a later screen switch reads it.
-  const bool receivedImage = MSWindowsClipboard::isOwnedByDeskflow() && src.has(IClipboard::Format::Bitmap);
+  const bool hasBitmap = src.has(IClipboard::Format::Bitmap);
+  const bool receivedImage = MSWindowsClipboard::isOwnedByDeskflow() && hasBitmap;
+  const auto owner = GetClipboardOwner();
+  const UINT bitmapFormat = IsClipboardFormatAvailable(CF_DIB) ? CF_DIB : CF_DIBV5;
+  std::string bitmap;
   for (int32_t format = 0; format != static_cast<int>(IClipboard::Format::TotalFormats); ++format) {
     const auto type = static_cast<IClipboard::Format>(format);
     if (receivedImage && type == IClipboard::Format::Files)
       continue;
-    if (src.has(type))
+    if (type == IClipboard::Format::Bitmap) {
+      if (hasBitmap)
+        bitmap = src.getBitmapData(bitmapFormat);
+    } else if (src.has(type)) {
       snapshot.add(type, src.get(type));
+    }
   }
   const bool readable = src.readSucceeded();
+  const bool canReadV5 = bitmapFormat == CF_DIB && IsClipboardFormatAvailable(CF_DIBV5);
+  // Delayed rendering can advance the sequence during GetClipboardData.
+  // Capture it after the native reads, before releasing the clipboard lock.
+  auto sequence = GetClipboardSequenceNumber();
   src.close();
+  close.dismiss();
+  if (!readable)
+    return false;
+  if (hasBitmap) {
+    bitmap = MSWindowsClipboardBitmapConverter(bitmapFormat).toIClipboard(std::string_view(bitmap));
+    if (GetClipboardSequenceNumber() != sequence)
+      return false;
+    if (bitmap.empty() && canReadV5) {
+      // Preserve the existing DIB -> V5 fallback, but reacquire only to copy
+      // V5 bytes from the same clipboard. Never synthesize an unused V5.
+      if (!src.open(0))
+        return false;
+      auto closeV5 = qScopeGuard([&] { src.close(); });
+      if (GetClipboardSequenceNumber() != sequence || GetClipboardOwner() != owner ||
+          clipboardUnavailableToSystem())
+        return false;
+      bitmap = src.getBitmapData(CF_DIBV5);
+      sequence = GetClipboardSequenceNumber();
+      src.close();
+      closeV5.dismiss();
+      bitmap = MSWindowsClipboardBitmapConverter(CF_DIBV5).toIClipboard(std::string_view(bitmap));
+    }
+    if (bitmap.empty())
+      return false;
+    snapshot.add(IClipboard::Format::Bitmap, bitmap);
+  }
+  // A newer local copy must win even if it arrived during GDI conversion.
+  // CloseClipboard synthesis may also invalidate this read; leave refresh to
+  // the existing clipboard-change event rather than retrying an old image.
   snapshot.close();
-  return readable && Clipboard::copy(dst, &snapshot);
+  closeSnapshot.dismiss();
+  return GetClipboardSequenceNumber() == sequence && Clipboard::copy(dst, &snapshot);
 }
 
 void MSWindowsScreen::getShape(int32_t &x, int32_t &y, int32_t &w, int32_t &h) const

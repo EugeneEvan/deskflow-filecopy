@@ -49,7 +49,13 @@ public:
   void offer(const IClipboard *clipboard);
   void receive(const QByteArray &payload);
   void cancel(const QString &reason = {});
-  void sourceClipboardChanged();
+  enum class ClipboardChange
+  {
+    Local,
+    Remote,
+    QueuedRemote
+  };
+  void sourceClipboardChanged(ClipboardChange change = ClipboardChange::Local);
   bool active() const
   {
     return m_active || (m_negotiated && m_pendingBegins != 0);
@@ -62,7 +68,7 @@ private:
   void publish(const QStringList &paths);
   void dispatchReceived(const QByteArray &payload, uint32_t sequence);
   void sendFrame(const QByteArray &payload);
-  void cancelSession(const QString &reason);
+  void cancelSession(const QString &reason, bool discardReceived = true);
   void pumpAgent();
   void startAgent();
   void invalidateAgent();

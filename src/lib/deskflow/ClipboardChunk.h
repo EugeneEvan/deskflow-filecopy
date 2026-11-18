@@ -44,6 +44,7 @@ public:
 
   // Presentation metadata follows queued chunks, never the DCLP wire payload.
   QJsonObject imageProgress;
+  uint64_t sendGeneration = 0;
 
   static size_t getExpectedSize(const ClipboardChunkAssemblyState &state)
   {

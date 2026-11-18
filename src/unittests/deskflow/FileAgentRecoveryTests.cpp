@@ -431,6 +431,59 @@ void FileAgentRecoveryTests::newerImageOnAnotherBridgeRevokesOldResult()
 #endif
 }
 
+void FileAgentRecoveryTests::clipboardChangeDistinguishesRemoteOwnership_data()
+{
+  QTest::addColumn<bool>("local");
+  QTest::addColumn<bool>("activeFile");
+  QTest::newRow("local-agent-notification-keeps-current-transfer") << true << true;
+  QTest::newRow("remote-ambiguous-ownership-keeps-active-file") << false << true;
+  QTest::newRow("remote-copy-revokes-png-without-active-file") << false << false;
+}
+
+void FileAgentRecoveryTests::clipboardChangeDistinguishesRemoteOwnership()
+{
+#ifdef Q_OS_WIN
+  QFETCH(bool, local);
+  QFETCH(bool, activeFile);
+  RecoveryEventQueue events;
+  FileTransferBridge bridge(&events, nullptr, [](const auto &, bool) { return true; });
+  AgentPipes pipes;
+  QVERIFY(pipes.core);
+  bridge.m_system = true;
+  bridge.m_agent = std::move(pipes.core);
+  bridge.m_agentReady = true;
+  bridge.m_negotiated = true;
+  const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+  QVERIFY(FileTransferBridge::prepareClipboardImage(imageStatus(id)));
+  const auto sequence = FileTransferBridge::clipboardSequence(); // Read-only.
+  bridge.m_clipboardSequence = sequence;
+  bridge.m_active = activeFile;
+  const auto generation = bridge.m_generation;
+  bridge.sourceClipboardChanged(
+      local ? FileTransferBridge::ClipboardChange::Local : FileTransferBridge::ClipboardChange::Remote
+  );
+  if (FileTransferBridge::clipboardSequence() != sequence)
+    QSKIP("Native clipboard changed externally during the read-only test");
+  if (activeFile) {
+    // CCLP has no copy token, so it may belong to this agent-started file copy.
+    QVERIFY(bridge.m_active);
+    QCOMPARE(bridge.m_generation, generation);
+    if (local)
+      QCOMPARE(bridge.m_imageStatus, imageStatus(id));
+    else
+      QVERIFY(bridge.m_imageStatus.isEmpty());
+  } else {
+    QVERIFY(!bridge.m_active);
+    QVERIFY(bridge.m_generation > generation);
+    QVERIFY(bridge.m_imageStatus.isEmpty());
+    bridge.imageResult(id, sequence, QStringLiteral("ready"), {});
+    QVERIFY(bridge.m_imageStatus.isEmpty());
+  }
+#else
+  QSKIP("Windows image agent integration");
+#endif
+}
+
 void FileAgentRecoveryTests::imageCancellationRevokesLateSuccess_data()
 {
   QTest::addColumn<QString>("reason");

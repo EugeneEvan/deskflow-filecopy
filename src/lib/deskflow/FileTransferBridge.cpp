@@ -441,13 +441,27 @@ void FileTransferBridge::cancel(const QString &reason)
   }
 }
 
-void FileTransferBridge::sourceClipboardChanged()
+void FileTransferBridge::sourceClipboardChanged(ClipboardChange change)
 {
-  // A delayed legacy ownership event for the source just reported by the
-  // user agent must not cancel that new generation. The agent observes actual
-  // subsequent changes, including text/empty clipboards invisible to SYSTEM.
-  if (m_system && m_active && m_clipboardSequence == clipboardSequence())
+  // Legacy ownership carries no copy token. A SYSTEM agent may have already
+  // started this same file copy before its delayed ownership notification.
+  if (m_system && m_active && m_clipboardSequence == clipboardSequence()) {
+    if (change != ClipboardChange::Local)
+      cancelImage();
     return;
+  }
+  if (change != ClipboardChange::Local) {
+    // Remote ownership can change without any visible native sequence change.
+    // Revoke the agent's PNG work as well as an active file transfer.
+    // Server ownership events are FIFO barriers between old and new frames.
+    // Client-side notifications run while parsing and must discard old queued frames.
+    cancelSession(
+        QStringLiteral("Clipboard changed; previous transfer cancelled"), change != ClipboardChange::QueuedRemote
+    );
+    m_active = false;
+    clipboardChanged();
+    return;
+  }
   if (m_clipboardSequence != clipboardSequence()) {
     cancelImage();
     clipboardChanged();
@@ -523,11 +537,12 @@ void FileTransferBridge::tick()
 #endif
 }
 
-void FileTransferBridge::cancelSession(const QString &reason)
+void FileTransferBridge::cancelSession(const QString &reason, bool discardReceived)
 {
   cancelImage();
   ++m_generation;
-  ++m_receiveEpoch;
+  if (discardReceived)
+    ++m_receiveEpoch;
   m_publication.cancel();
 #ifdef Q_OS_WIN
   if (m_agent) {

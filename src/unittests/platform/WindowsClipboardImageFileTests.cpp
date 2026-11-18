@@ -3,14 +3,19 @@
  * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
  */
 #include "WindowsClipboardImageFileTests.h"
+#include "base/ILogOutputter.h"
 #include "common/FileTransferCache.h"
 #include "deskflow/FileTransferFormat.h"
 #include "platform/MSWindowsClipboard.h"
+#include "platform/MSWindowsClipboardFileConverter.h"
 #include "platform/WindowsClipboardImageFile.h"
 #include <QElapsedTimer>
 #include <QImage>
+#include <QScopeGuard>
 #include <QTemporaryDir>
+#include <atomic>
 #include <cstring>
+#include <memory>
 
 namespace {
 bool isolatedNativeClipboard()
@@ -57,6 +62,19 @@ struct NativeClipboard
     if (window)
       DestroyWindow(window);
   }
+  quint32 publishFiles(const std::string &files)
+  {
+    MSWindowsClipboard clipboard(window);
+    if (!window || !clipboard.open(0))
+      return 0;
+    bool ok = clipboard.emptyUnowned();
+    if (ok) {
+      clipboard.add(IClipboard::Format::Files, files);
+      ok = clipboard.has(IClipboard::Format::Files);
+    }
+    clipboard.close();
+    return ok ? GetClipboardSequenceNumber() : 0;
+  }
   quint32 publish(const std::string &dib)
   {
     MSWindowsClipboard clipboard(window);
@@ -72,6 +90,51 @@ struct NativeClipboard
     clipboard.close();
     return ok ? GetClipboardSequenceNumber() : 0;
   }
+};
+
+// Observe the existing conversion log before GDI/pixel conversion starts.
+// This outputter uses only Win32 calls: logging from a log outputter would
+// recurse into the logger. Native tests install it only in a private station.
+class CopyFilesDuringConversion : public ILogOutputter
+{
+public:
+  CopyFilesDuringConversion(HWND window, const std::string &files)
+      : m_window(window), m_files(MSWindowsClipboardFileConverter().fromIClipboard(files))
+  {
+  }
+  ~CopyFilesDuringConversion() override
+  {
+    if (m_files)
+      GlobalFree(m_files);
+  }
+  void open(const QString &) override
+  {
+  }
+  void close() override
+  {
+  }
+  bool write(LogLevel::Level, const QString &message) override
+  {
+    if (!message.contains("bitmap:") || observed.exchange(true))
+      return false;
+    lockOwner = GetOpenClipboardWindow();
+    if (lockOwner != nullptr || !m_files || !OpenClipboard(m_window))
+      return false;
+    if (EmptyClipboard() && SetClipboardData(CF_HDROP, m_files))
+      m_files = nullptr;
+    CloseClipboard();
+    if (!m_files)
+      sequence = GetClipboardSequenceNumber();
+    return false;
+  }
+
+  std::atomic<bool> observed{false};
+  std::atomic<HWND> lockOwner{nullptr};
+  std::atomic<DWORD> sequence{0};
+
+private:
+  HWND m_window;
+  HANDLE m_files;
 };
 
 std::vector<deskflow::WindowsClipboardImageFile::Result> waitFor(deskflow::WindowsClipboardImageFile &worker)
@@ -188,6 +251,74 @@ void WindowsClipboardImageFileTests::changedClipboardIsNotOverwritten()
   clipboard.close();
   QCOMPARE(bitmap.substr(0, newImage.size()), newImage);
   QVERIFY(!files);
+}
+
+void WindowsClipboardImageFileTests::copiedFilesAreNotOverwrittenByImage()
+{
+  if (!isolatedNativeClipboard())
+    QSKIP("Native clipboard tests require opt-in and an isolated non-WinSta0 window station");
+  QTemporaryDir cache;
+  QVERIFY(cache.isValid());
+  NativeClipboard native;
+  const auto imageSequence = native.publish(imageDib(32, true, false));
+  QVERIFY(imageSequence);
+  auto lease = deskflow::FileTransferCache::lock(cache.path());
+  deskflow::WindowsClipboardImageFile worker(cache.path(), 1024 * 1024, {}, [] { return true; });
+  worker.start("old-image", imageSequence);
+  QTest::qWait(100);
+  const auto files = FileTransferFormat::marshall({{"C:/DeskflowTest/new-file.txt", 0}});
+  const auto fileSequence = native.publishFiles(files);
+  QVERIFY(fileSequence && fileSequence != imageSequence);
+  lease.reset();
+  const auto results = waitFor(worker);
+  QCOMPARE(results.size(), size_t{1});
+  QCOMPARE(results.front().state, QString("cancelled"));
+  QCOMPARE(GetClipboardSequenceNumber(), fileSequence);
+  MSWindowsClipboard clipboard(native.window);
+  QVERIFY(clipboard.open(0));
+  const auto preservedFiles = clipboard.get(IClipboard::Format::Files);
+  const bool image = clipboard.has(IClipboard::Format::Bitmap);
+  const bool owned = MSWindowsClipboard::isOwnedByDeskflow();
+  clipboard.close();
+  QCOMPARE(preservedFiles, files);
+  QVERIFY(!image);
+  QVERIFY(!owned);
+  QCOMPARE(deskflow::FileTransferCache::inspect(cache.path()).managedBatches, quint32{0});
+}
+
+void WindowsClipboardImageFileTests::conversionReleasesClipboardAndRejectsNewFiles()
+{
+  if (!isolatedNativeClipboard())
+    QSKIP("Native clipboard tests require opt-in and an isolated non-WinSta0 window station");
+  QTemporaryDir cache;
+  QVERIFY(cache.isValid());
+  NativeClipboard native;
+  const auto imageSequence = native.publish(imageDib(32, true, false));
+  QVERIFY(imageSequence);
+  const auto files = FileTransferFormat::marshall({{"C:/DeskflowTest/copied-during-conversion.txt", 0}});
+  auto observer = std::make_unique<CopyFilesDuringConversion>(native.window, files);
+  m_log.insert(observer.get());
+  const auto removeObserver = qScopeGuard([&] { m_log.remove(observer.get()); });
+  deskflow::WindowsClipboardImageFile worker(cache.path(), 1024 * 1024, {}, [] { return true; });
+  worker.start("old-image", imageSequence);
+  const auto results = waitFor(worker);
+  QVERIFY(observer->observed.load());
+  QCOMPARE(observer->lockOwner.load(), nullptr);
+  const auto fileSequence = observer->sequence.load();
+  QVERIFY(fileSequence && fileSequence != imageSequence);
+  QCOMPARE(results.size(), size_t{1});
+  QCOMPARE(results.front().state, QString("cancelled"));
+  QCOMPARE(GetClipboardSequenceNumber(), fileSequence);
+  MSWindowsClipboard clipboard(native.window);
+  QVERIFY(clipboard.open(0));
+  const auto preservedFiles = clipboard.get(IClipboard::Format::Files);
+  const bool image = clipboard.has(IClipboard::Format::Bitmap);
+  const bool owned = MSWindowsClipboard::isOwnedByDeskflow();
+  clipboard.close();
+  QCOMPARE(preservedFiles, files);
+  QVERIFY(!image);
+  QVERIFY(!owned);
+  QCOMPARE(deskflow::FileTransferCache::inspect(cache.path()).managedBatches, quint32{0});
 }
 
 void WindowsClipboardImageFileTests::failedPngKeepsImage()

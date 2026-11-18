@@ -113,7 +113,7 @@ void ServerProxyFileTransfer::onClipboardChanged(ClipboardID id, const IClipboar
 void ServerProxyFileTransfer::onRemoteClipboardChanged(ClipboardID id)
 {
   if (id == kClipboardClipboard) {
-    m_transfer.sourceClipboardChanged();
+    m_transfer.sourceClipboardChanged(deskflow::FileTransferBridge::ClipboardChange::Remote);
   }
 }
 

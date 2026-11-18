@@ -17,13 +17,13 @@ public:
   void setOptions(const OptionsList &options) override;
   void resetOptions() override;
   void setClipboard(ClipboardID id, const IClipboard *clipboard) override;
+  void setClipboardDirty(ClipboardID id, bool dirty) override;
   void sourceClipboardChanged();
   bool canTransferFiles() const;
   bool hasActiveFileTransfer() const;
 
 protected:
   bool parseMessage(const uint8_t *code) override;
-  void onRemoteClipboardChanged(ClipboardID id) override;
 
 private:
   deskflow::FileTransferBridge m_transfer;

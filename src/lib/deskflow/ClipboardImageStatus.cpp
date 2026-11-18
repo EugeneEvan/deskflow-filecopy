@@ -89,10 +89,30 @@ void notify(QJsonObject status, const QString &state, const QString &error)
       QStringLiteral("fileTransfer"), QString::fromUtf8(QJsonDocument(status).toJson(QJsonDocument::Compact)), true
   );
 }
+uint64_t SendTracker::begin(ClipboardID id)
+{
+  cancel(id);
+  return m_generations[id];
+}
+
+void SendTracker::cancel(ClipboardID id)
+{
+  ++m_generations[id];
+  if (m_progress.isEmpty() || m_progressClipboard != id)
+    return;
+  m_notify(m_progress, QStringLiteral("cancelled"), {});
+  m_progress = {};
+  m_endQueued = false;
+}
+
 void SendTracker::send(deskflow::IStream *stream, ClipboardChunk *chunk)
 {
+  const auto id = static_cast<ClipboardID>(chunk->m_chunk[0]);
+  if (chunk->sendGeneration != m_generations[id])
+    return;
   if (!chunk->imageProgress.isEmpty()) {
     m_progress = chunk->imageProgress;
+    m_progressClipboard = id;
     m_endQueued = chunk->m_chunk[5] == ChunkType::DataEnd;
   }
   try {
@@ -123,6 +143,8 @@ void SendTracker::checkOutput(const deskflow::IStream *stream)
 
 void SendTracker::failed()
 {
+  for (auto &generation : m_generations)
+    ++generation;
   if (!m_progress.isEmpty())
     m_notify(m_progress, QStringLiteral("failed"), QStringLiteral("clipboardSendFailed"));
   m_progress = {};

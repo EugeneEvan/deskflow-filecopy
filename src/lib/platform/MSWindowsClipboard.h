@@ -55,6 +55,9 @@ public:
   bool has(Format) const override;
   std::string get(Format) const override;
 
+  // Copy one native DIB while open; convert the owned bytes after close().
+  std::string getBitmapData(UINT format) const;
+
   void setFacade(IMSWindowsClipboardFacade &facade);
   bool readSucceeded() const;
   bool bitmapWriteSucceeded() const;

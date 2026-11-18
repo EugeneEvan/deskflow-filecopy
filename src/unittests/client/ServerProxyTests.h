@@ -34,6 +34,14 @@ private Q_SLOTS:
   void serverPrefetchesImages_data();
   void serverPrefetchesImages();
   void clipboardUpdateFromPreviousOwnerIsIgnored();
+  void filePrefetchReadsClipboardOnce_data();
+  void filePrefetchReadsClipboardOnce();
+  void newCopyDiscardsQueuedImages_data();
+  void newCopyDiscardsQueuedImages();
+  void remoteGrabRespectsClipboardSequence_data();
+  void remoteGrabRespectsClipboardSequence();
+  void remoteFileBeginSurvivesQueuedOwnership_data();
+  void remoteFileBeginSurvivesQueuedOwnership();
 
 private:
   Log m_log;

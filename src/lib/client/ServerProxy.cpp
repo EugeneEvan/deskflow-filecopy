@@ -367,6 +367,7 @@ void ServerProxy::onInfoChanged()
 
 bool ServerProxy::onGrabClipboard(ClipboardID id)
 {
+  m_imageSend.cancel(id);
   LOG_VERBOSE("sending clipboard %d changed", id);
   ProtocolUtil::writef(m_stream, kMsgCClipboard, id, m_seqNum);
   return true;
@@ -374,13 +375,14 @@ bool ServerProxy::onGrabClipboard(ClipboardID id)
 
 void ServerProxy::onClipboardChanged(ClipboardID id, const IClipboard *clipboard)
 {
+  const auto generation = m_imageSend.begin(id);
   if (deskflow::filetransfer::containsFiles(clipboard)) {
     return;
   }
   std::string data = IClipboard::marshall(clipboard, false);
   LOG_DEBUG("sending clipboard %d seqnum=%d", id, m_seqNum);
 
-  StreamChunker::sendClipboard(data, data.size(), id, m_seqNum, m_events, this);
+  StreamChunker::sendClipboard(data, data.size(), id, m_seqNum, m_events, this, generation);
 }
 
 void ServerProxy::flushCompressedMouse()
@@ -585,6 +587,7 @@ void ServerProxy::grabClipboard()
   }
 
   // forward
+  m_imageSend.cancel(id);
   m_client->grabClipboard(id);
   onRemoteClipboardChanged(id);
 }

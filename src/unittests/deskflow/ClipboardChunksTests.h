@@ -34,6 +34,11 @@ private Q_SLOTS:
   void imageSendDisconnectFailsOnlyPendingTransfer();
   void imageSendUnknownOutputCannotClaimSuccess();
   void imageSendIgnoresFlushBeforeEndChunk();
+  void newClipboardCancelsQueuedImage_data();
+  void newClipboardCancelsQueuedImage();
+  void cancelledImageCannotCompleteAfterFlush();
+  void otherClipboardDoesNotCancelImage();
+  void failedImageCannotResumeQueuedChunks();
 
 private:
   Log m_log;

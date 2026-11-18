@@ -20,6 +20,7 @@
 #include <climits>
 #include <string>
 
+class Clipboard;
 class Event;
 class EventQueueTimer;
 namespace deskflow {
@@ -196,7 +197,7 @@ public:
 
 private:
   void saveRelativeRestorePosition();
-  void sendClipboard(ClipboardID);
+  void sendClipboard(ClipboardID, const Clipboard *snapshot = nullptr);
   void sendEvent(deskflow::EventTypes);
   void sendConnectionFailedEvent(const char *msg);
   void setupConnecting();

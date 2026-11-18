@@ -234,7 +234,7 @@ struct WindowsClipboardImageFile::Impl
   {
     MSWindowsClipboard clipboard(window);
     require(open(request, clipboard), "image clipboard: unavailable");
-    const auto close = qScopeGuard([&] { clipboard.close(); });
+    auto close = qScopeGuard([&] { clipboard.close(); });
     check(request);
     if (!desktopAvailable() || !MSWindowsClipboard::isOwnedByDeskflow() || clipboard.has(IClipboard::Format::Files))
       throw Cancelled{};
@@ -264,9 +264,9 @@ struct WindowsClipboardImageFile::Impl
                 quint64(header.biWidth) * quint64(std::abs(qint64(header.biHeight))) * 4 <= maxImageBytes,
             "image clipboard: decoded bitmap exceeds limit"
         );
-        // Decode only the validated selected format. Asking Windows for an
+        // Copy only the validated selected format. Asking Windows for an
         // unused DIBV5 can synthesize data and change the clipboard sequence.
-        result.bitmap = MSWindowsClipboardBitmapConverter(bitmapFormat).toIClipboard(handle);
+        result.bitmap = clipboard.getBitmapData(bitmapFormat);
       }
     }
     require(clipboard.has(IClipboard::Format::Bitmap), "image clipboard: bitmap missing");
@@ -277,6 +277,14 @@ struct WindowsClipboardImageFile::Impl
     if (result.hasHtml)
       result.html = clipboard.get(IClipboard::Format::HTML);
     require(clipboard.readSucceeded() && !result.bitmap.empty(), "image clipboard: snapshot failed");
+    check(request);
+    clipboard.close();
+    close.dismiss();
+    check(request);
+    // GDI and pixel conversion use only owned bytes. A local copy can now
+    // acquire the clipboard immediately and invalidate this request.
+    result.bitmap = MSWindowsClipboardBitmapConverter(bitmapFormat).toIClipboard(std::string_view(result.bitmap));
+    require(!result.bitmap.empty(), "image clipboard: snapshot failed");
     check(request);
     return result;
   }

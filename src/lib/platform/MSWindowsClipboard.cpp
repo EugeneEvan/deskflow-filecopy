@@ -17,6 +17,9 @@
 
 #include <ShlObj_core.h>
 
+#include <QScopeGuard>
+#include <limits>
+
 //
 // MSWindowsClipboard
 //
@@ -224,6 +227,21 @@ std::string MSWindowsClipboard::get(Format format) const
     LOG_WARN("failed to read advertised clipboard format");
   }
   return {};
+}
+
+std::string MSWindowsClipboard::getBitmapData(UINT format) const
+{
+  if ((format != CF_DIB && format != CF_DIBV5) || !m_facade->isFormatAvailable(format))
+    return {};
+  const auto data = m_facade->read(format);
+  const auto size = data ? GlobalSize(data) : 0;
+  if (size < sizeof(BITMAPINFOHEADER) || size > (std::numeric_limits<uint32_t>::max)())
+    return {};
+  const auto *bytes = static_cast<const char *>(GlobalLock(data));
+  if (bytes == nullptr)
+    return {};
+  const auto unlock = qScopeGuard([data] { GlobalUnlock(data); });
+  return std::string(bytes, size);
 }
 
 bool MSWindowsClipboard::readSucceeded() const

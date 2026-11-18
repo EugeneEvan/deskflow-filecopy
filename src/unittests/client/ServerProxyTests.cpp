@@ -24,6 +24,7 @@
 #include "io/IStream.h"
 #include "net/ISocketFactory.h"
 #include "server/ClientProxy1_6.h"
+#include "server/ClientProxyFileTransfer.h"
 #include "server/PrimaryClient.h"
 #include "server/Server.h"
 
@@ -295,6 +296,9 @@ public:
   }
   Clipboard clipboard;
   bool rejectWrites = false;
+  bool rejectReads = false;
+  mutable int reads = 0;
+  const Clipboard *subsequentClipboard = nullptr;
   int writes = 0;
   void *getEventTarget() const override
   {
@@ -302,7 +306,10 @@ public:
   }
   bool getClipboard(ClipboardID, IClipboard *target) const override
   {
-    return Clipboard::copy(target, &clipboard);
+    ++reads;
+    if (rejectReads)
+      return false;
+    return Clipboard::copy(target, reads > 1 && subsequentClipboard ? subsequentClipboard : &clipboard);
   }
   bool setClipboard(ClipboardID, const IClipboard *source) override
   {
@@ -380,6 +387,10 @@ public:
   }
   void fakeMouseWheel(ScrollDelta) const override
   {
+  }
+  void fakeAllKeysUp() override
+  {
+    // Clipboard-only fixtures have no key state or held keys.
   }
   void enable() override
   {
@@ -919,6 +930,7 @@ void ServerProxyTests::activeClientPrefetchesImages_data()
   QTest::newRow("selection-still-waits-for-leave") << QString("selection");
   QTest::newRow("sharing-disabled") << QString("disabled");
   QTest::newRow("image-exceeds-size-limit") << QString("oversized");
+  QTest::newRow("read-failed") << QString("failed");
 }
 
 void ServerProxyTests::activeClientPrefetchesImages()
@@ -943,15 +955,33 @@ void ServerProxyTests::activeClientPrefetchesImages()
     client.setOptions({kOptionClipboardSharingSize, 1});
   IScreen::ClipboardInfo grabbed{kind == "selection" ? kClipboardSelection : kClipboardClipboard, 0};
   const Event copied(EventTypes::ClipboardGrabbed, client.getEventTarget(), &grabbed, Event::EventFlags::DontFreeData);
+  Clipboard changedDuringRead;
+  setImage(changedDuringRead, "unexpected second snapshot");
+  memory->subsequentClipboard = &changedDuringRead;
+  memory->rejectReads = kind == "failed";
   client.handleClipboardGrabbed(copied);
+  QCOMPARE(memory->reads, kind == "selection" || kind == "disabled" ? 0 : 1);
+  memory->subsequentClipboard = nullptr;
   QCOMPARE(queuedClipboardChunks(events), kind == "image" ? size_t(3) : size_t(0));
+  if (kind == "text") {
+    memory->setText("latest text before leave");
+    screen.enter(0);
+    QVERIFY(client.leave());
+    QCOMPARE(memory->reads, 2);
+    events.dispatchPosted();
+    const auto output = stream.takeOutput();
+    QVERIFY(output.find("latest text before leave") != std::string::npos);
+    QVERIFY(output.find("normal text") == std::string::npos);
+  }
   if (kind != "image")
     return;
   QVERIFY(client.m_active); // No screen-leave event was needed to send.
   events.dispatchPosted();
   QVERIFY(stream.takeOutput().find("first-image") != std::string::npos);
   setImage(memory->clipboard, "second-image");
+  memory->reads = 0;
   client.handleClipboardGrabbed(copied);
+  QCOMPARE(memory->reads, 1);
   QCOMPARE(queuedClipboardChunks(events), size_t(3));
   events.dispatchPosted();
   QVERIFY(stream.takeOutput().find("second-image") != std::string::npos);
@@ -1004,10 +1034,17 @@ void ServerProxyTests::serverPrefetchesImages()
       peer->setLocalClipboard(&content);
     else
       Clipboard::copy(&memory->clipboard, &content);
+    Clipboard changedDuringRead;
+    setImage(changedDuringRead, "unexpected second snapshot");
+    memory->subsequentClipboard = &changedDuringRead;
+    memory->reads = 0;
     IScreen::ClipboardInfo grabbed{kClipboardClipboard, 100};
     auto *source = reverse ? peer->getEventTarget() : primary.getEventTarget();
     QVERIFY(events.dispatchEvent(Event(EventTypes::ClipboardGrabbed, source, &grabbed, Event::EventFlags::DontFreeData))
     );
+    if (!reverse)
+      QCOMPARE(memory->reads, 1);
+    memory->subsequentClipboard = nullptr;
     if (reverse) {
       // Windows reports both IDs, but image ID 0 is available before the
       // legacy Selection payload, which still waits for screen leave.
@@ -1033,6 +1070,19 @@ void ServerProxyTests::serverPrefetchesImages()
       QCOMPARE(stream->takeOutput().find(pixels) != std::string::npos, image);
       QCOMPARE(memory->writes, 0); // Never overwrite the source clipboard.
     }
+  }
+  if (!reverse && !image) {
+    memory->setText("latest text before crossing");
+    const auto readsBefore = memory->reads;
+    Server::SwitchToScreenInfo target("secondary");
+    QVERIFY(events.dispatchEvent(
+        Event(EventTypes::ServerSwitchToScreen, config.getInputFilter(), &target, Event::EventFlags::DontFreeData)
+    ));
+    QVERIFY(memory->reads > readsBefore);
+    events.dispatchPosted();
+    const auto output = stream->takeOutput();
+    QVERIFY(output.find("latest text before crossing") != std::string::npos);
+    QVERIFY(output.find("second-image") == std::string::npos);
   }
 #ifdef Q_OS_WIN
   if (reverse && image) {
@@ -1099,4 +1149,247 @@ void ServerProxyTests::clipboardUpdateFromPreviousOwnerIsIgnored()
   QCOMPARE(memory->text(), std::string("new local copy"));
 }
 
+void ServerProxyTests::filePrefetchReadsClipboardOnce_data()
+{
+  QTest::addColumn<bool>("serverSide");
+  QTest::newRow("client-file-prefetch") << false;
+  QTest::newRow("primary-file-prefetch") << true;
+}
+
+void ServerProxyTests::filePrefetchReadsClipboardOnce()
+{
+#ifndef Q_OS_WIN
+  QSKIP("File copying is currently Windows only");
+#endif
+  QFETCH(bool, serverSide);
+  QTemporaryDir source;
+  QTemporaryDir cache;
+  QVERIFY(source.isValid() && cache.isValid());
+  QFile file(source.filePath("snapshot.txt"));
+  QVERIFY(file.open(QIODevice::WriteOnly));
+  QCOMPARE(file.write("file snapshot"), qint64(13));
+  file.close();
+  Settings::setValue(Settings::Core::FileTransferEnabled, true);
+  Settings::setValue(Settings::Security::TlsEnabled, true);
+  Settings::setValue(Settings::Server::EnableClipboard, true);
+  Settings::setValue(Settings::Core::FileTransferCachePath, cache.path());
+  RecordingEventQueue events;
+  deskflow::core::ipc::CoreIpcServer ipc(nullptr); // No live core pipe.
+  auto *memory = new MemoryScreen(&events);
+  deskflow::Screen screen(memory, &events);
+  deskflow::FileTransferBridge::cacheFiles(&memory->clipboard, {file.fileName()});
+  Clipboard laterCopy;
+  memory->subsequentClipboard = &laterCopy;
+  IScreen::ClipboardInfo grabbed{kClipboardClipboard, 0};
+  if (!serverSide) {
+    FakeStream stream;
+    Client client(&events, "test-client", NetworkAddress(), new UnusedSocketFactory, &screen);
+    auto *proxy = new TestFileServerProxy(&client, &stream, &events);
+    client.m_server = proxy;
+    client.m_active = true;
+    std::fill(std::begin(client.m_ownClipboard), std::end(client.m_ownClipboard), false);
+    std::fill(std::begin(client.m_sentClipboard), std::end(client.m_sentClipboard), false);
+    proxy->onOptionsChanged({kOptionFileCopy, kFileCopyCapability});
+    QCOMPARE(stream.takeOutput(), std::string("FCHL"));
+    stream.push("FCHA");
+    QVERIFY(events.dispatchEvent(Event(EventTypes::StreamInputReady, stream.getEventTarget())));
+    QVERIFY(proxy->canTransferFiles());
+    client.handleClipboardGrabbed(
+        Event(EventTypes::ClipboardGrabbed, client.getEventTarget(), &grabbed, Event::EventFlags::DontFreeData)
+    );
+    QCOMPARE(memory->reads, 1);
+    std::string output;
+    QVERIFY(pumpUntil(events, [&] {
+      output += stream.takeOutput();
+      return output.find("FCDT") != std::string::npos;
+    }));
+    QVERIFY(client.m_active);
+  } else {
+    MemoryPrimaryClient primary("primary", &screen);
+    deskflow::server::Config config(&events);
+    QVERIFY(config.addScreen("primary"));
+    QVERIFY(config.addScreen("secondary"));
+    Server server(config, &primary, &screen, &events);
+    auto *stream = new FakeStream;
+    auto *peer = new ClientProxyFileTransfer("secondary", stream, &server, &events);
+    // Complete the real DINF handshake before negotiating the extension.
+    stream->push("DINF" + QByteArray::fromHex("0000 0000 0064 0064 0000 0000 0000").toStdString());
+    QVERIFY(events.dispatchEvent(Event(EventTypes::StreamInputReady, stream->getEventTarget())));
+    server.adoptClient(peer);
+    events.dispatchPosted();
+    stream->takeOutput();
+    stream->push("FCHL");
+    QVERIFY(events.dispatchEvent(Event(EventTypes::StreamInputReady, stream->getEventTarget())));
+    QVERIFY(peer->canTransferFiles());
+    stream->takeOutput();
+    QVERIFY(events.dispatchEvent(
+        Event(EventTypes::ClipboardGrabbed, primary.getEventTarget(), &grabbed, Event::EventFlags::DontFreeData)
+    ));
+    QCOMPARE(memory->reads, 1);
+    std::string output;
+    QVERIFY(pumpUntil(events, [&] {
+      output += stream->takeOutput();
+      return output.find("FCDT") != std::string::npos;
+    }));
+  }
+}
+
+void ServerProxyTests::newCopyDiscardsQueuedImages_data()
+{
+  QTest::addColumn<bool>("serverSide");
+  QTest::addColumn<bool>("replacementImage");
+  QTest::newRow("client-image-then-image") << false << true;
+  QTest::newRow("client-image-then-text") << false << false;
+  QTest::newRow("server-image-then-image") << true << true;
+  QTest::newRow("server-image-then-text") << true << false;
+}
+
+void ServerProxyTests::newCopyDiscardsQueuedImages()
+{
+  QFETCH(bool, serverSide);
+  QFETCH(bool, replacementImage);
+  Settings::setValue(Settings::Core::FileTransferEnabled, false);
+  RecordingEventQueue events;
+  Clipboard previous;
+  Clipboard latest;
+  setImage(previous, "old-image-must-not-send");
+  setImage(latest, "second-image");
+  std::string output;
+  if (!serverSide) {
+    FakeStream stream;
+    TestServerProxy proxy(undereferenceableClient(), &stream, &events);
+    proxy.onGrabClipboard(kClipboardClipboard);
+    proxy.onClipboardChanged(kClipboardClipboard, &previous);
+    // A new text copy sends only CCLP while this client remains active.
+    proxy.onGrabClipboard(kClipboardClipboard);
+    if (replacementImage)
+      proxy.onClipboardChanged(kClipboardClipboard, &latest);
+    events.dispatchPosted();
+    output = stream.takeOutput();
+  } else {
+    auto *stream = new FakeStream;
+    // Sending clipboard/ownership messages never calls through to Server.
+    ClientProxy1_6 proxy("secondary", stream, reinterpret_cast<Server *>(0x1), &events);
+    proxy.setClipboardDirty(kClipboardClipboard, true);
+    proxy.setClipboard(kClipboardClipboard, &previous);
+    proxy.grabClipboard(kClipboardClipboard);
+    if (replacementImage)
+      proxy.setClipboard(kClipboardClipboard, &latest);
+    events.dispatchPosted();
+    output = stream->takeOutput();
+  }
+  QVERIFY(output.find("old-image-must-not-send") == std::string::npos);
+  QCOMPARE(output.find("second-image") != std::string::npos, replacementImage);
+  if (!replacementImage)
+    QVERIFY(output.find("DCLP") == std::string::npos);
+}
+void ServerProxyTests::remoteGrabRespectsClipboardSequence_data()
+{
+  QTest::addColumn<bool>("stale");
+  QTest::newRow("stale-grab-retains-current-image") << true;
+  QTest::newRow("accepted-grab-cancels-current-image") << false;
+}
+
+void ServerProxyTests::remoteGrabRespectsClipboardSequence()
+{
+  QFETCH(bool, stale);
+  Settings::setValue(Settings::Core::FileTransferEnabled, false);
+  RecordingEventQueue events;
+  deskflow::core::ipc::CoreIpcServer ipc(nullptr);
+  auto *memory = new MemoryScreen(&events);
+  deskflow::Screen screen(memory, &events);
+  MemoryPrimaryClient primary("primary", &screen);
+  deskflow::server::Config config(&events);
+  QVERIFY(config.addScreen("primary"));
+  QVERIFY(config.addScreen("secondary"));
+  Server server(config, &primary, &screen, &events);
+  auto *stream = new FakeStream;
+  auto *peer = new MemoryClientProxy("secondary", stream, &server, &events);
+  server.adoptClient(peer);
+  events.dispatchPosted();
+  stream->takeOutput();
+  setImage(memory->clipboard, "current-image");
+  IScreen::ClipboardInfo local{kClipboardClipboard, 100};
+  QVERIFY(events.dispatchEvent(
+      Event(EventTypes::ClipboardGrabbed, primary.getEventTarget(), &local, Event::EventFlags::DontFreeData)
+  ));
+  QCOMPARE(queuedClipboardChunks(events), size_t(3));
+  IScreen::ClipboardInfo remote{kClipboardClipboard, stale ? 99u : 100u};
+  QVERIFY(events.dispatchEvent(
+      Event(EventTypes::ClipboardGrabbed, peer->getEventTarget(), &remote, Event::EventFlags::DontFreeData)
+  ));
+  events.dispatchPosted();
+  QCOMPARE(stream->takeOutput().find("current-image") != std::string::npos, stale);
+}
+void ServerProxyTests::remoteFileBeginSurvivesQueuedOwnership_data()
+{
+  QTest::addColumn<bool>("coalesced");
+  QTest::newRow("ownership-dispatched-before-begin") << false;
+  QTest::newRow("ownership-and-begin-in-one-input-batch") << true;
+}
+
+void ServerProxyTests::remoteFileBeginSurvivesQueuedOwnership()
+{
+#ifndef Q_OS_WIN
+  QSKIP("File copying is currently Windows only");
+#endif
+  QFETCH(bool, coalesced);
+  QTemporaryDir source;
+  QTemporaryDir cache;
+  QVERIFY(source.isValid() && cache.isValid());
+  QFile original(source.filePath("queued-file.txt"));
+  QVERIFY(original.open(QIODevice::WriteOnly));
+  QCOMPARE(original.write("new clipboard file"), qint64(18));
+  original.close();
+  QList<QByteArray> frames;
+  deskflow::FileTransferSession sender({[&](const QByteArray &frame) { frames.append(frame); }}, source.path());
+  sender.startSend({original.fileName()});
+  QTRY_VERIFY_WITH_TIMEOUT(([&] { sender.pump(); return !frames.isEmpty(); })(), 3000);
+  Settings::setValue(Settings::Core::FileTransferEnabled, true);
+  Settings::setValue(Settings::Security::TlsEnabled, true);
+  Settings::setValue(Settings::Server::EnableClipboard, true);
+  Settings::setValue(Settings::Core::FileTransferCachePath, cache.path());
+  RecordingEventQueue events;
+  deskflow::core::ipc::CoreIpcServer ipc(nullptr);
+  auto *memory = new MemoryScreen(&events);
+  deskflow::Screen screen(memory, &events);
+  MemoryPrimaryClient primary("primary", &screen);
+  deskflow::server::Config config(&events);
+  QVERIFY(config.addScreen("primary"));
+  QVERIFY(config.addScreen("secondary"));
+  Server server(config, &primary, &screen, &events);
+  auto *stream = new FakeStream;
+  auto *peer = new ClientProxyFileTransfer("secondary", stream, &server, &events);
+  stream->push("DINF" + QByteArray::fromHex("0000 0000 0064 0064 0000 0000 0000").toStdString());
+  QVERIFY(events.dispatchEvent(Event(EventTypes::StreamInputReady, stream->getEventTarget())));
+  server.adoptClient(peer);
+  events.dispatchPosted();
+  stream->takeOutput();
+  stream->push("FCHL");
+  QVERIFY(events.dispatchEvent(Event(EventTypes::StreamInputReady, stream->getEventTarget())));
+  QVERIFY(peer->canTransferFiles());
+  stream->takeOutput();
+  FakeStream encoded;
+  ProtocolUtil::writef(&encoded, kMsgCClipboard, kClipboardClipboard, uint32_t(0));
+  stream->push(encoded.takeOutput());
+  if (!coalesced) {
+    QVERIFY(events.dispatchEvent(Event(EventTypes::StreamInputReady, stream->getEventTarget())));
+    events.dispatchPosted();
+  }
+  const auto &begin = frames.front();
+  const std::string payload(begin.constData(), begin.size());
+  ProtocolUtil::writef(&encoded, "FCDT%s", &payload);
+  stream->push(encoded.takeOutput());
+  // The real input parser drains both packets before dispatching queued events.
+  QVERIFY(events.dispatchEvent(Event(EventTypes::StreamInputReady, stream->getEventTarget())));
+  QVERIFY(peer->hasActiveFileTransfer()); // The Begin is queued.
+  events.dispatchPosted();
+  QVERIFY(peer->hasActiveFileTransfer()); // Accepted ownership must retain its following Begin.
+  std::string replies;
+  QVERIFY(pumpUntil(events, [&] {
+    replies += stream->takeOutput();
+    return containsFileFrame(replies, 6, 0);
+  }));
+  QCOMPARE(memory->writes, 0); // Only Begin was received; no clipboard publication.
+}
 QTEST_MAIN(ServerProxyTests)

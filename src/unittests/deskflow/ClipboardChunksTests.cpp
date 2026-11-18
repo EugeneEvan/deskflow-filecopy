@@ -191,6 +191,16 @@ std::unique_ptr<ClipboardChunk> imageSendChunk(bool end = true)
   return chunk;
 }
 
+class CapturedClipboardQueue : public MockEventQueue
+{
+public:
+  void addEvent(Event &&event) override
+  {
+    chunks.emplace_back(static_cast<ClipboardChunk *>(event.getDataObject()));
+  }
+  std::vector<std::unique_ptr<ClipboardChunk>> chunks;
+};
+
 struct ImageSendCapture
 {
   std::vector<QJsonObject> statuses;
@@ -290,6 +300,8 @@ void ClipboardChunksTests::imageSendDisconnectFailsOnlyPendingTransfer()
   const auto count = capture.statuses.size();
   capture.tracker.failed();
   QCOMPARE(capture.statuses.size(), count);
+  // Reconnect/new-copy work must explicitly start a fresh generation.
+  chunk->sendGeneration = capture.tracker.begin(0);
   capture.tracker.send(&stream, chunk.get());
   stream.state = deskflow::IStream::OutputState::Flushed;
   capture.tracker.checkOutput(&stream);
@@ -418,6 +430,117 @@ void ClipboardChunksTests::imageProgressDoesNotChangeClipboardWireData()
   ProtocolUtil::writef(&expected, kMsgDClipboard, 0, 7, ChunkType::DataChunk, &second);
   ProtocolUtil::writef(&expected, kMsgDClipboard, 0, 7, ChunkType::DataEnd, &empty);
   QCOMPARE(actual.str(), expected.str());
+}
+
+void ClipboardChunksTests::newClipboardCancelsQueuedImage_data()
+{
+  QTest::addColumn<bool>("partial");
+  QTest::addColumn<bool>("replacementImage");
+  QTest::newRow("queued-image-to-image") << false << true;
+  QTest::newRow("partial-image-to-image") << true << true;
+  QTest::newRow("queued-image-to-text") << false << false;
+  QTest::newRow("partial-image-to-text") << true << false;
+}
+
+void ClipboardChunksTests::newClipboardCancelsQueuedImage()
+{
+  QFETCH(bool, partial);
+  QFETCH(bool, replacementImage);
+  CapturedClipboardQueue oldQueue;
+  CapturedClipboardQueue newQueue;
+  ImageSendCapture capture;
+  AsyncWriteStream stream;
+  Clipboard oldImage;
+  QVERIFY(oldImage.open(0));
+  oldImage.add(IClipboard::Format::Bitmap, std::string(600 * 1024, 'x'));
+  oldImage.close();
+  const auto oldData = oldImage.marshall(false);
+  StreamChunker::sendClipboard(
+      oldData, oldData.size(), 0, 7, &oldQueue, nullptr, capture.tracker.begin(0)
+  );
+  const size_t alreadySent = partial ? 2 : 0;
+  for (size_t index = 0; index < alreadySent; ++index)
+    capture.tracker.send(&stream, oldQueue.chunks[index].get());
+
+  // A new copy sends CCLP immediately; no old DCLP may follow that boundary.
+  capture.tracker.cancel(0);
+  ProtocolUtil::writef(&stream, kMsgCClipboard, 0, 7);
+  const auto boundary = stream.str().size();
+  if (replacementImage) {
+    Clipboard newImage;
+    QVERIFY(newImage.open(0));
+    newImage.add(IClipboard::Format::Bitmap, "new-image");
+    newImage.close();
+    const auto newData = newImage.marshall(false);
+    StreamChunker::sendClipboard(
+        newData, newData.size(), 0, 7, &newQueue, nullptr, capture.tracker.begin(0)
+    );
+  }
+  // Deliberately dispatch the old events after the new ownership notification.
+  for (size_t index = alreadySent; index < oldQueue.chunks.size(); ++index)
+    capture.tracker.send(&stream, oldQueue.chunks[index].get());
+  for (const auto &chunk : newQueue.chunks)
+    capture.tracker.send(&stream, chunk.get());
+  BufferWriteStream expected;
+  for (const auto &chunk : newQueue.chunks)
+    ClipboardChunk::send(&expected, chunk.get());
+  const auto afterCopy = stream.str().substr(boundary);
+  QCOMPARE(afterCopy.size(), expected.str().size());
+  QVERIFY(afterCopy == expected.str());
+  if (partial)
+    QVERIFY(std::any_of(capture.statuses.begin(), capture.statuses.end(), [](const auto &status) {
+      return status.value("state") == "cancelled";
+    }));
+}
+
+void ClipboardChunksTests::cancelledImageCannotCompleteAfterFlush()
+{
+  AsyncWriteStream stream;
+  ImageSendCapture capture;
+  auto chunk = imageSendChunk();
+  chunk->sendGeneration = capture.tracker.begin(0);
+  capture.tracker.send(&stream, chunk.get());
+  capture.tracker.cancel(0);
+  stream.state = deskflow::IStream::OutputState::Flushed;
+  capture.tracker.checkOutput(&stream);
+  QCOMPARE(capture.statuses.back().value("state").toString(), QString("cancelled"));
+  QVERIFY(std::none_of(capture.statuses.begin(), capture.statuses.end(), [](const auto &status) {
+    return status.value("state") == "completed";
+  }));
+}
+
+void ClipboardChunksTests::otherClipboardDoesNotCancelImage()
+{
+  AsyncWriteStream stream;
+  ImageSendCapture capture;
+  auto chunk = imageSendChunk();
+  chunk->sendGeneration = capture.tracker.begin(kClipboardClipboard);
+  capture.tracker.cancel(kClipboardSelection);
+  capture.tracker.send(&stream, chunk.get());
+  QVERIFY(!stream.str().empty());
+  stream.state = deskflow::IStream::OutputState::Flushed;
+  capture.tracker.checkOutput(&stream);
+  QCOMPARE(capture.statuses.back().value("state").toString(), QString("completed"));
+}
+
+void ClipboardChunksTests::failedImageCannotResumeQueuedChunks()
+{
+  AsyncWriteStream stream;
+  ImageSendCapture capture;
+  auto start = imageSendChunk(false);
+  start->sendGeneration = capture.tracker.begin(0);
+  auto end = imageSendChunk();
+  end->sendGeneration = start->sendGeneration;
+  capture.tracker.send(&stream, start.get());
+  capture.tracker.failed();
+  const auto output = stream.str();
+  const auto count = capture.statuses.size();
+  capture.tracker.send(&stream, end.get());
+  stream.state = deskflow::IStream::OutputState::Flushed;
+  capture.tracker.checkOutput(&stream);
+  QCOMPARE(stream.str(), output);
+  QCOMPARE(capture.statuses.size(), count);
+  QCOMPARE(capture.statuses.back().value("state").toString(), QString("failed"));
 }
 
 void ClipboardChunksTests::startFormatData()

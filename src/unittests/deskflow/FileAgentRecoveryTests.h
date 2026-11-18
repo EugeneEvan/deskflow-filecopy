@@ -25,6 +25,8 @@ private Q_SLOTS:
   void newerImageOnAnotherBridgeRevokesOldResult();
   void imageCancellationRevokesLateSuccess_data();
   void imageCancellationRevokesLateSuccess();
+  void clipboardChangeDistinguishesRemoteOwnership_data();
+  void clipboardChangeDistinguishesRemoteOwnership();
 
 private:
   Log m_log;

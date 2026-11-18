@@ -125,11 +125,12 @@ void ClientProxyFileTransfer::sourceClipboardChanged()
   m_transfer.sourceClipboardChanged();
 }
 
-void ClientProxyFileTransfer::onRemoteClipboardChanged(ClipboardID id)
+void ClientProxyFileTransfer::setClipboardDirty(ClipboardID id, bool dirty)
 {
-  if (id == kClipboardClipboard) {
-    sourceClipboardChanged();
-  }
+  ClientProxy1_8::setClipboardDirty(id, dirty);
+  // Unlike the receive hook, this runs after the server accepts the owner.
+  if (!dirty && id == kClipboardClipboard)
+    m_transfer.sourceClipboardChanged(deskflow::FileTransferBridge::ClipboardChange::QueuedRemote);
 }
 
 bool ClientProxyFileTransfer::canTransferFiles() const

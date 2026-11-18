@@ -34,6 +34,9 @@ public:
   explicit SendTracker(Notify notifier = notify) : m_notify(std::move(notifier))
   {
   }
+  // Generations are local queue metadata; clipboard wire sequences remain unchanged.
+  uint64_t begin(ClipboardID id);
+  void cancel(ClipboardID id);
   void send(deskflow::IStream *stream, ClipboardChunk *chunk);
   void checkOutput(const deskflow::IStream *stream);
   void failed();
@@ -41,6 +44,8 @@ public:
 private:
   Notify m_notify;
   QJsonObject m_progress;
+  uint64_t m_generations[kClipboardEnd] = {};
+  ClipboardID m_progressClipboard = kClipboardClipboard;
   bool m_endQueued = false;
 };
 

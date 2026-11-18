@@ -412,24 +412,25 @@ std::string Client::getName() const
   return m_name;
 }
 
-void Client::sendClipboard(ClipboardID id)
+void Client::sendClipboard(ClipboardID id, const Clipboard *snapshot)
 {
   // note -- m_mutex must be locked on entry
   assert(m_screen != nullptr);
   assert(m_server != nullptr);
 
-  // get clipboard data.  set the clipboard time to the last
-  // clipboard time before getting the data from the screen
-  // as the screen may detect an unchanged clipboard and
-  // avoid copying the data.
-  Clipboard clipboard;
-  if (clipboard.open(m_timeClipboard[id])) {
-    clipboard.close();
+  // Reuse a snapshot only within the current grab event. Screen leave still
+  // reads the current clipboard, using the last time to detect unchanged data.
+  Clipboard current;
+  if (snapshot == nullptr) {
+    if (current.open(m_timeClipboard[id])) {
+      current.close();
+    }
+    if (!m_screen->getClipboard(id, &current)) {
+      LOG_WARN("failed to read local clipboard; keeping previous client clipboard state");
+      return;
+    }
   }
-  if (!m_screen->getClipboard(id, &clipboard)) {
-    LOG_WARN("failed to read local clipboard; keeping previous client clipboard state");
-    return;
-  }
+  const Clipboard &clipboard = snapshot != nullptr ? *snapshot : current;
 
   // check time
   if (m_timeClipboard[id] == 0 || clipboard.getTime() != m_timeClipboard[id]) {
@@ -707,18 +708,17 @@ void Client::handleClipboardGrabbed(const Event &event)
   // Images and files start transferring without waiting for screen leave.
   // Images use the legacy clipboard channel independently of the file agent.
   // Keep normal text and independent Selection timing unchanged.
-  bool prefetch = false;
-  if (m_active && info->m_id == kClipboardClipboard) {
-    Clipboard clipboard;
-    if (m_screen->getClipboard(info->m_id, &clipboard)) {
-      const auto *transfer = dynamic_cast<ServerProxyFileTransfer *>(m_server);
-      prefetch =
-          deskflow::clipboardimage::isImage(&clipboard) ||
-          (transfer != nullptr && transfer->canTransferFiles() && deskflow::filetransfer::containsFiles(&clipboard));
-    }
-  }
-  if (!m_active || prefetch) {
+  if (!m_active) {
     sendClipboard(info->m_id);
+  } else if (info->m_id == kClipboardClipboard) {
+    Clipboard clipboard;
+    if (!m_screen->getClipboard(info->m_id, &clipboard))
+      return;
+    const auto *transfer = dynamic_cast<ServerProxyFileTransfer *>(m_server);
+    if (deskflow::clipboardimage::isImage(&clipboard) ||
+        (transfer != nullptr && transfer->canTransferFiles() && deskflow::filetransfer::containsFiles(&clipboard))) {
+      sendClipboard(info->m_id, &clipboard);
+    }
   }
 }
 

@@ -22,6 +22,8 @@ private Q_SLOTS:
   void v5ProfileDoesNotShiftPixels();
   void invalidBitmapRejected_data();
   void invalidBitmapRejected();
+  void bitmapSnapshotDefersConversionUntilAfterClose();
+  void bitmapSnapshotDoesNotReadUnusedV5();
   void failedDibFallsBackToV5_data();
   void failedDibFallsBackToV5();
   void nativeV5OnlyCanBeRead();

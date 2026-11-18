@@ -15,6 +15,8 @@ private Q_SLOTS:
   void rejectsInvalidImages();
   void publishesImageAndFile();
   void changedClipboardIsNotOverwritten();
+  void copiedFilesAreNotOverwrittenByImage();
+  void conversionReleasesClipboardAndRejectsNewFiles();
   void cancelledRequestDoesNotPublish();
   void replacementRequestWins();
   void failedPngKeepsImage();

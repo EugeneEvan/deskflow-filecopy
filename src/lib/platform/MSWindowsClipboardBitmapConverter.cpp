@@ -100,16 +100,22 @@ MSWindowsClipboardBitmapConverter::fromIClipboard(const std::string &data) const
 
 std::string MSWindowsClipboardBitmapConverter::toIClipboard(HANDLE data) const
 {
-  const size_t srcSize = GlobalSize(data);
+  const size_t size = GlobalSize(data);
+  const auto *bytes = static_cast<const char *>(GlobalLock(data));
+  if (bytes == nullptr)
+    return {};
+  const auto unlock = qScopeGuard([data] { GlobalUnlock(data); });
+  return toIClipboard(std::string_view(bytes, size));
+}
+
+std::string MSWindowsClipboardBitmapConverter::toIClipboard(std::string_view bytes) const
+{
+  const auto srcSize = bytes.size();
   if (srcSize < sizeof(BITMAPINFOHEADER) || srcSize > (std::numeric_limits<uint32_t>::max)()) {
     LOG_WARN("invalid clipboard bitmap allocation size");
     return {};
   }
-  const auto *src = static_cast<const char *>(GlobalLock(data));
-  if (src == nullptr) {
-    return {};
-  }
-  const auto unlock = qScopeGuard([data] { GlobalUnlock(data); });
+  const auto *src = bytes.data();
 
   BITMAPINFOHEADER header{};
   std::memcpy(&header, src, sizeof(header));

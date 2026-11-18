@@ -9,6 +9,8 @@
 
 #include "platform/MSWindowsClipboard.h"
 
+#include <string_view>
+
 //! Convert to/from some text encoding
 class MSWindowsClipboardBitmapConverter : public IMSWindowsClipboardConverter
 {
@@ -23,6 +25,7 @@ public:
   UINT getWin32Format() const override;
   HANDLE fromIClipboard(const std::string &) const override;
   std::string toIClipboard(HANDLE) const override;
+  std::string toIClipboard(std::string_view) const;
 
 private:
   UINT m_format;

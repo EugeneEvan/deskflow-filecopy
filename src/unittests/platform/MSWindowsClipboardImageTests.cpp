@@ -11,6 +11,7 @@
 #include "platform/MSWindowsClipboardBitmapConverter.h"
 
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
@@ -84,6 +85,8 @@ public:
   void close() const override
   {
     ++closeCount;
+    if (onClose)
+      onClose();
   }
   bool isFormatAvailable(UINT format) const override
   {
@@ -106,6 +109,7 @@ public:
     formats[format] = memory;
   }
 
+  std::function<void()> onClose;
   bool canOpen = true;
   bool canWrite = true;
   std::map<UINT, HANDLE> formats;
@@ -266,6 +270,62 @@ void MSWindowsClipboardImageTests::invalidBitmapRejected()
   const auto memory = memoryFor(bytes.toStdString());
   QVERIFY(memory);
   QVERIFY(MSWindowsClipboardBitmapConverter().toIClipboard(memory.get()).empty());
+}
+
+void MSWindowsClipboardImageTests::bitmapSnapshotDefersConversionUntilAfterClose()
+{
+  // 16-bit BI_RGB needs GDI conversion. A snapshot must retain those original
+  // pixels while the clipboard is locked, not perform that conversion yet.
+  auto bytes = bytesFor(infoHeader(2, 1, 16), 4);
+  const WORD pixels[] = {0x7c00, 0x03e0};
+  std::memcpy(bytes.data() + sizeof(BITMAPINFOHEADER), pixels, sizeof(pixels));
+  auto memory = memoryFor(bytes);
+  QVERIFY(memory);
+  MemoryClipboardFacade facade;
+  facade.formats[CF_DIB] = memory.get();
+  facade.onClose = [&] {
+    facade.formats.clear();
+    memory.reset();
+  };
+  MSWindowsClipboard source(nullptr);
+  source.setFacade(facade);
+  QVERIFY(source.open(0));
+  const auto snapshot = source.getBitmapData(CF_DIB);
+  source.close();
+  QCOMPARE(snapshot.substr(0, bytes.size()), bytes);
+
+  // Closing may invalidate every source handle. Conversion must use only the
+  // owned snapshot, and must still preserve both colours.
+  const auto converted = MSWindowsClipboardBitmapConverter().toIClipboard(std::string_view(snapshot));
+  QVERIFY(converted.size() >= sizeof(BITMAPINFOHEADER) + 8);
+  BITMAPINFOHEADER header{};
+  std::memcpy(&header, converted.data(), sizeof(header));
+  QCOMPARE(header.biBitCount, WORD{32});
+  const auto *rgb = reinterpret_cast<const unsigned char *>(converted.data() + sizeof(header));
+  QCOMPARE(rgb[0], 0);
+  QCOMPARE(rgb[1], 0);
+  QCOMPARE(rgb[2], 255);
+  QCOMPARE(rgb[4], 0);
+  QCOMPARE(rgb[5], 255);
+  QCOMPARE(rgb[6], 0);
+}
+
+void MSWindowsClipboardImageTests::bitmapSnapshotDoesNotReadUnusedV5()
+{
+  const auto bytes = bytesFor(infoHeader());
+  const auto dib = memoryFor(bytes);
+  const auto v5 = memoryFor(v5Image());
+  QVERIFY(dib && v5);
+  MemoryClipboardFacade facade;
+  facade.formats[CF_DIB] = dib.get();
+  facade.formats[CF_DIBV5] = v5.get();
+  MSWindowsClipboard source(nullptr);
+  source.setFacade(facade);
+  QVERIFY(source.open(0));
+  const auto snapshot = source.getBitmapData(CF_DIB);
+  source.close();
+  QCOMPARE(snapshot.substr(0, bytes.size()), bytes);
+  QCOMPARE(facade.reads, (std::vector<UINT>{CF_DIB}));
 }
 
 void MSWindowsClipboardImageTests::failedDibFallsBackToV5_data()
