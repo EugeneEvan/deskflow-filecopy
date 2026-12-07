@@ -12,6 +12,7 @@ class WindowsClipboardImageFileTests : public QObject
 private Q_SLOTS:
   void encodesPixels_data();
   void encodesPixels();
+  void compressesScreenshotLosslessly();
   void rejectsInvalidImages();
   void publishesImageAndFile();
   void changedClipboardIsNotOverwritten();

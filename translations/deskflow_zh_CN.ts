@@ -428,6 +428,22 @@ Do you want to connect to the server?
 <context>
     <name>MainWindow</name>
     <message>
+        <source>Save clipboard image as PNG...</source>
+        <translation>将剪贴板图片保存为 PNG…</translation>
+    </message>
+    <message>
+        <source>The clipboard does not contain an image.</source>
+        <translation>剪贴板中没有可保存的图片。</translation>
+    </message>
+    <message>
+        <source>PNG images (*.png)</source>
+        <translation>PNG 图片 (*.png)</translation>
+    </message>
+    <message>
+        <source>Could not save the clipboard image as PNG.</source>
+        <translation>无法保存 PNG 图片，请检查目标位置是否可写以及磁盘剩余空间。</translation>
+    </message>
+    <message>
         <source>%1% transferred</source>
         <translation>已传输 %1%</translation>
     </message>

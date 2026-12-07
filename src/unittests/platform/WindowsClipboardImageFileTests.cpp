@@ -178,6 +178,29 @@ void WindowsClipboardImageFileTests::encodesPixels()
   QCOMPARE(image.pixelColor(1, 1), QColor(255, 255, 255, 255));
 }
 
+void WindowsClipboardImageFileTests::compressesScreenshotLosslessly()
+{
+  BITMAPINFOHEADER header{};
+  header.biSize = sizeof(header);
+  header.biWidth = 512;
+  header.biHeight = -384;
+  header.biPlanes = 1;
+  header.biBitCount = 32;
+  header.biCompression = BI_RGB;
+
+  QImage expected(header.biWidth, -header.biHeight, QImage::Format_ARGB32);
+  expected.fill(qRgba(250, 250, 250, 255));
+  for (int y = 32; y < 80; ++y)
+    for (int x = 20; x < 455; ++x)
+      expected.setPixel(x, y, qRgba(35, 115, 220, x < 50 ? 128 : 255));
+
+  std::string dib(reinterpret_cast<const char *>(&header), sizeof(header));
+  dib.append(reinterpret_cast<const char *>(expected.constBits()), expected.sizeInBytes());
+  const auto png = deskflow::WindowsClipboardImageFile::encodePng(dib);
+  QVERIFY2(png.size() < expected.sizeInBytes() / 8, "A flat screenshot should compress well below the raw pixels");
+  QCOMPARE(QImage::fromData(png, "PNG").convertToFormat(expected.format()), expected);
+}
+
 void WindowsClipboardImageFileTests::rejectsInvalidImages()
 {
   QVERIFY_EXCEPTION_THROWN(deskflow::WindowsClipboardImageFile::encodePng({}), std::exception);

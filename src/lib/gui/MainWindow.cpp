@@ -40,6 +40,7 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QCloseEvent>
+#include <QDateTime>
 #include <QDesktopServices>
 #include <QFileDialog>
 #include <QLabel>
@@ -55,10 +56,12 @@
 #include <QRegularExpression>
 #include <QRegularExpressionValidator>
 #include <QResizeEvent>
+#include <QSaveFile>
 #include <QScreen>
 #include <QScrollBar>
 #include <QShowEvent>
 #include <QSignalBlocker>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -852,6 +855,33 @@ void MainWindow::createMenuBar()
   setMenuBar(menuBar);
 }
 
+#ifdef Q_OS_WIN
+void MainWindow::saveClipboardImage()
+{
+  const auto image = QApplication::clipboard()->image();
+  if (image.isNull()) {
+    QMessageBox::information(this, tr("Save clipboard image as PNG..."), tr("The clipboard does not contain an image."));
+    return;
+  }
+
+  QFileDialog dialog(
+      this, tr("Save clipboard image as PNG..."), QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),
+      tr("PNG images (*.png)")
+  );
+  dialog.setAcceptMode(QFileDialog::AcceptSave);
+  dialog.setDefaultSuffix(QStringLiteral("png"));
+  dialog.selectFile(QStringLiteral("Screenshot-%1.png").arg(QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss")));
+  if (dialog.exec() != QDialog::Accepted)
+    return;
+
+  QSaveFile file(dialog.selectedFiles().constFirst());
+  if (file.open(QIODevice::WriteOnly) && image.save(&file, "PNG") && file.commit())
+    return;
+
+  QMessageBox::warning(this, tr("Save clipboard image as PNG..."), tr("Could not save the clipboard image as PNG."));
+}
+#endif
+
 void MainWindow::setupTrayIcon()
 {
   auto trayMenu = new QMenu(this);
@@ -859,6 +889,12 @@ void MainWindow::setupTrayIcon()
       {m_actionStartCore, m_actionRestartCore, m_actionStopCore, m_actionMinimize, m_actionRestore, m_actionTrayQuit}
   );
   trayMenu->insertSeparator(m_actionMinimize);
+#ifdef Q_OS_WIN
+  auto *saveImage = new QAction(tr("Save clipboard image as PNG..."), this);
+  connect(saveImage, &QAction::triggered, this, &MainWindow::saveClipboardImage);
+  trayMenu->insertAction(m_actionTrayQuit, saveImage);
+  m_menuEdit->addAction(saveImage);
+#endif
   trayMenu->insertSeparator(m_actionTrayQuit);
   m_trayIcon->setContextMenu(trayMenu);
 

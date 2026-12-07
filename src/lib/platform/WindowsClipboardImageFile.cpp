@@ -136,7 +136,6 @@ QByteArray WindowsClipboardImageFile::encodePng(std::string_view dib)
   QBuffer buffer(&png);
   require(buffer.open(QIODevice::WriteOnly), "image file: cannot open PNG buffer");
   QImageWriter writer(&buffer, "PNG");
-  writer.setCompression(1);
   require(writer.write(image) && !png.isEmpty(), "image file: PNG encoding failed");
   return png;
 }
