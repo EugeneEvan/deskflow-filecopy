@@ -30,6 +30,14 @@ public:
   );
   ~SettingsDialog() override;
   void selectFileTransferTab();
+  bool requiresCoreRestart() const
+  {
+    return m_coreRestartRequired;
+  }
+  bool activeCertificateRegenerated() const
+  {
+    return m_activeCertificateRegenerated;
+  }
   void setFullControlManager(deskflow::gui::FullControlManager *manager);
 
 Q_SIGNALS:
@@ -68,6 +76,8 @@ private:
   /// @brief update if the log level warning is shown
   void logLevelChanged();
 
+  bool coreSettingsModified() const;
+
   /**
    * @brief isModified
    * @return true when any client settings in the gui do not match the stored settings values.
@@ -91,7 +101,8 @@ private:
    */
   void setButtonBoxEnabledButtons() const;
 
-  bool m_interfaceSetOnLoad = false;
+  bool m_coreRestartRequired = false;
+  bool m_activeCertificateRegenerated = false;
   QString m_cachePath;
   int m_cacheLimitGiB = 20;
   deskflow::gui::WindowsLoginStartup m_loginStartup;

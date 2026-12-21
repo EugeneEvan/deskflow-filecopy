@@ -7,10 +7,13 @@
 #include "common/Settings.h"
 #include "deskflow/FileTransferBridge.h"
 #include "deskflow/ipc/CoreIpcServer.h"
+#include "io/IStream.h"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QEvent>
+#include <QFileInfo>
 #include <QUuid>
 #include <utility>
 
@@ -62,6 +65,46 @@ public:
 };
 
 #ifdef Q_OS_WIN
+class TransferStream : public deskflow::IStream
+{
+public:
+  void write(const void *data, uint32_t size) override
+  {
+    const QByteArray packet(static_cast<const char *>(data), size);
+    if (packet.startsWith("FCDT"))
+      frames.push_back(packet.mid(8)); // Command and big-endian string length.
+  }
+  void close() override
+  {
+  }
+  uint32_t read(void *, uint32_t) override
+  {
+    return 0;
+  }
+  void flush() override
+  {
+  }
+  void shutdownInput() override
+  {
+  }
+  void shutdownOutput() override
+  {
+  }
+  void *getEventTarget() const override
+  {
+    return nullptr;
+  }
+  bool isReady() const override
+  {
+    return false;
+  }
+  uint32_t getSize() const override
+  {
+    return 0;
+  }
+  QList<QByteArray> frames;
+};
+
 // Exercise the real asynchronous transport without requiring a SYSTEM test
 // runner or creating a user process. The opposite pipe ends belong to the test.
 struct AgentPipes
@@ -307,6 +350,92 @@ void FileAgentRecoveryTests::disabledSharingStopsRetry()
   QVERIFY(remainsStopped);
 #else
   QSKIP("Windows agent recovery");
+#endif
+}
+
+void FileAgentRecoveryTests::desktopReplacementBeforePump_data()
+{
+  QTest::addColumn<bool>("cancelOld");
+  QTest::addColumn<bool>("reuseId");
+  QTest::newRow("completed-but-unpublished") << false << false;
+  QTest::newRow("deliver-old-abort") << true << false;
+  QTest::newRow("never-abort-current-id") << true << true;
+}
+
+void FileAgentRecoveryTests::desktopReplacementBeforePump()
+{
+#ifdef Q_OS_WIN
+  QFETCH(bool, cancelOld);
+  QFETCH(bool, reuseId);
+  QTemporaryDir source;
+  QTemporaryDir cache;
+  QVERIFY(cache.isValid());
+  QVERIFY(source.isValid());
+  QList<QByteArray> batches[2];
+  for (int i = 0; i < 2; ++i) {
+    const auto path = source.filePath(i == 0 ? "old" : "new");
+    QVERIFY(QDir().mkdir(path));
+    FileTransferSession sender({[&](const QByteArray &frame) { batches[i].append(frame); }}, source.path());
+    sender.startSend({path});
+    QTRY_VERIFY_WITH_TIMEOUT((sender.pump(), batches[i].size() == 3), 2000);
+  }
+  const auto oldId = batches[0].front().mid(6, 16);
+  if (reuseId) {
+    for (auto &frame : batches[1])
+      frame.replace(6, 16, oldId);
+  }
+  const auto newId = batches[1].front().mid(6, 16);
+
+  RecoveryEventQueue events;
+  TransferStream stream;
+  QStringList published;
+  FileTransferBridge bridge(&events, &stream, [&](const QStringList &paths, bool) {
+    published.append(QFileInfo(paths.front()).fileName());
+    return true;
+  });
+  const auto original = Settings::value(Settings::Core::FileTransferCachePath);
+  Settings::setValue(Settings::Core::FileTransferCachePath, cache.path());
+  bridge.setNegotiated(true);
+  Settings::setValue(Settings::Core::FileTransferCachePath, original);
+  QVERIFY(bridge.m_session);
+  const auto sequence = FileTransferBridge::clipboardSequence(); // No native clipboard writes.
+  if (cancelOld) {
+    bridge.dispatchReceived(batches[0].front(), sequence);
+    QTRY_VERIFY_WITH_TIMEOUT((bridge.tick(), !stream.frames.isEmpty()), 2000);
+    stream.frames.clear();
+    bridge.cancel(QStringLiteral("Cancel old copy"));
+  } else {
+    for (const auto &frame : batches[0])
+      bridge.dispatchReceived(frame, sequence);
+  }
+
+  // Both commands run on the worker in order. The host has already accepted
+  // the next Begin when it pumps the old publication or cancellation.
+  for (const auto &frame : batches[1])
+    bridge.dispatchReceived(frame, sequence);
+  const auto finalAck = [&] {
+    bridge.tick();
+    return !stream.frames.isEmpty() && stream.frames.back().mid(6, 16) == newId &&
+           quint8(stream.frames.back()[5]) == 6 && quint8(stream.frames.back()[25]) == 2;
+  };
+  QTRY_VERIFY_WITH_TIMEOUT(finalAck(), 3000);
+  QCOMPARE(published, QStringList{"new"});
+  int aborts = 0;
+  int acknowledgements = 0;
+  for (const auto &frame : stream.frames) {
+    if (quint8(frame[5]) == 7) {
+      QCOMPARE(frame.mid(6, 16), oldId);
+      ++aborts;
+    } else {
+      QCOMPARE(quint8(frame[5]), quint8(6));
+      QCOMPARE(frame.mid(6, 16), newId);
+      ++acknowledgements;
+    }
+  }
+  QCOMPARE(aborts, cancelOld && !reuseId ? 1 : 0);
+  QCOMPARE(acknowledgements, 3);
+#else
+  QSKIP("Windows desktop file transfer");
 #endif
 }
 

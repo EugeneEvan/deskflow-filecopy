@@ -922,8 +922,12 @@ void FileTransferSession::pump()
     if (state->stopping || event.generation != state->generation || event.deliveryEpoch != state->deliveryEpoch)
       continue;
     const auto &cb = state->callbacks;
-    if (cb.acceptGeneration && !cb.acceptGeneration(event.callerGeneration))
-      continue;
+    if (cb.acceptGeneration && !cb.acceptGeneration(event.callerGeneration)) {
+      if (!cb.acceptRetiredAbort || event.kind != Impl::Event::Kind::Send || event.bytes.size() < 26 ||
+          quint8(event.bytes[5]) != quint8(Type::Abort) ||
+          !cb.acceptRetiredAbort(event.callerGeneration, event.bytes.mid(6, 16)))
+        continue;
+    }
     if (event.kind == Impl::Event::Kind::Send && cb.send)
       cb.send(event.bytes);
     else if (event.kind == Impl::Event::Kind::Publish) {

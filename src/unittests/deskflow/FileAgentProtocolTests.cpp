@@ -59,6 +59,38 @@ void FileAgentProtocolTests::rejectsInvalidProgress()
   QVERIFY(encode(message).isEmpty());
 }
 
+void FileAgentProtocolTests::limitsByteProgressButDeliversTransitionsImmediately()
+{
+  using namespace std::chrono_literals;
+  using Session = deskflow::FileTransferSession;
+  using enum Session::State;
+  ProgressThrottle throttle;
+  const auto start = std::chrono::steady_clock::time_point{};
+  Session::Progress update{Sending};
+  update.id = QStringLiteral("first");
+  QVERIFY(throttle.accept(1, update, start));
+  QVERIFY(!throttle.accept(1, update, start + 149ms));
+  QVERIFY(throttle.accept(1, update, start + 150ms));
+  QVERIFY(throttle.accept(2, update, start + 151ms));
+  update.id = QStringLiteral("second");
+  QVERIFY(throttle.accept(2, update, start + 152ms));
+  update.state = Receiving;
+  QVERIFY(throttle.accept(2, update, start + 153ms));
+  QVERIFY(!throttle.accept(2, update, start + 154ms));
+  for (const auto state : {Ready, Completed, Cancelled, Failed, Preparing}) {
+    update.state = state;
+    QVERIFY(throttle.accept(2, update, start + 155ms));
+  }
+  update.state = Sending;
+  int reports = 0;
+  for (int i = 0; i < 1600; ++i) {
+    update.doneBytes += 65536;
+    if (throttle.accept(3, update, start + 1s + i * 625us))
+      ++reports;
+  }
+  QCOMPARE(reports, 7);
+}
+
 void FileAgentProtocolTests::publicationLifetime()
 {
   PublicationLifetime lifetime;

@@ -207,6 +207,11 @@ void SettingsDialog::regenCertificates()
     QMessageBox::warning(this, tr("TLS Certificate"), tr("The TLS certificate could not be regenerated."));
     return;
   }
+  // Regenerating the current file changes the certificate without changing any setting.
+  if (QFileInfo(certificate) == QFileInfo(Settings::value(Settings::Security::Certificate).toString())) {
+    m_activeCertificateRegenerated = true;
+    setButtonBoxEnabledButtons();
+  }
   QMessageBox::information(this, tr("TLS Certificate Regenerated"), tr("TLS certificate regenerated successfully."));
   updateKeyLengthOnFile(certificate);
 }
@@ -321,6 +326,8 @@ void SettingsDialog::accept()
     }
   }
 
+  // Compare effective values before saving. Writing an implicit default can also emit settingsChanged.
+  m_coreRestartRequired = m_activeCertificateRegenerated || coreSettingsModified();
   const auto language = I18N::nativeTo639Name(ui->comboLanguage->currentText());
   Settings::setValue(Settings::Core::FileTransferCachePath, m_cachePath);
   Settings::setValue(Settings::Core::FileTransferCacheLimitGiB, m_cacheLimitGiB);
@@ -423,13 +430,8 @@ void SettingsDialog::loadFromConfig()
       Settings::value(Settings::Log::Level).toInt() > static_cast<int>(LogLevel::Level::Info)
   );
 
-  ui->comboInterface->setCurrentText(Settings::value(Settings::Core::Interface).toString());
-  if (ui->comboInterface->currentIndex() <= 0) {
-    ui->comboInterface->setCurrentIndex(0);
-    m_interfaceSetOnLoad = false;
-  } else {
-    m_interfaceSetOnLoad = true;
-  }
+  const auto ip = Settings::value(Settings::Core::Interface).toString();
+  ui->comboInterface->setCurrentIndex(qMax(0, ui->comboInterface->findData(ip)));
 
   qDebug() << "load from config done";
 
@@ -562,48 +564,49 @@ void SettingsDialog::logLevelChanged()
   ui->lblDebugWarning->setVisible(ui->comboLogLevel->currentIndex() > static_cast<int>(LogLevel::Level::Info));
 }
 
-bool SettingsDialog::isModified() const
+bool SettingsDialog::coreSettingsModified() const
 {
   const auto processMode = Settings::value(Settings::Core::ProcessMode).value<Settings::ProcessMode>();
-  const bool ignoreInterface = !m_interfaceSetOnLoad && (ui->comboInterface->currentIndex() == 0);
 
-  bool modified =
-      (m_cachePath != Settings::value(Settings::Core::FileTransferCachePath).toString()) ||
-      (m_cacheLimitGiB != Settings::value(Settings::Core::FileTransferCacheLimitGiB).toInt()) ||
-      (ui->comboCacheCleanup->currentIndex() !=
-       ui->comboCacheCleanup->findData(Settings::value(Settings::Core::FileTransferCacheCleanup))) ||
-      (ui->sbPort->value() != Settings::value(Settings::Core::Port).toInt()) ||
-      (LogLevel::fromOption(ui->comboLogLevel->currentData().toString()) !=
-       LogLevel::fromOption(Settings::logLevelText())) ||
-      (ui->groupLogToFile->isChecked() != Settings::value(Settings::Log::ToFile).toBool()) ||
-      (ui->lineLogFilename->text() != Settings::value(Settings::Log::File).toString()) ||
-      (ui->rbAutoHide->isChecked() != Settings::value(Settings::Gui::Autohide).toBool()) ||
-      (ui->cbPreventSleep->isChecked() != Settings::value(Settings::Core::PreventSleep).toBool()) ||
-      (ui->cbFileTransfer->isChecked() != Settings::value(Settings::Core::FileTransferEnabled).toBool()) ||
-      (ui->rbCloseToTray->isChecked() != Settings::value(Settings::Gui::CloseToTray).toBool()) ||
-      (ui->cbElevateDaemon->isChecked() != Settings::value(Settings::Daemon::Elevate).toBool()) ||
-      (ui->cbAutoUpdate->isChecked() != Settings::value(Settings::Gui::AutoUpdateCheck).toBool()) ||
-      (deskflow::platform::isWindows() &&
-       (ui->cbStartAtLogin->isChecked() != (m_loginStartupState == WindowsLoginStartup::State::Enabled ||
-                                            m_loginStartupState == WindowsLoginStartup::State::OtherInstallation) ||
-        m_loginStartupState == WindowsLoginStartup::State::OtherInstallation)) ||
-      (ui->cbGuiDebug->isChecked() != Settings::value(Settings::Log::GuiDebug).toBool()) ||
-      (ui->cbShowVersion->isChecked() != Settings::value(Settings::Gui::ShowVersionInTitle).toBool()) ||
-      (ui->rbIconMono->isChecked() != Settings::value(Settings::Gui::SymbolicTrayIcon).toBool()) ||
-      (ui->groupService->isChecked() != (processMode == Settings::ProcessMode::Service)) ||
-      (ui->lineTlsCertPath->text() != Settings::value(Settings::Security::Certificate).toString()) ||
-      (ui->comboTlsKeyLength->currentText() != Settings::value(Settings::Security::KeySize).toString()) ||
-      (ui->groupSecurity->isChecked() != Settings::value(Settings::Security::TlsEnabled).toBool()) ||
-      (ui->cbRequireClientCert->isChecked() != Settings::value(Settings::Security::CheckPeers).toBool()) ||
-      (ui->cbRunEnterCommand->isChecked() != Settings::value(Settings::Core::EnableEnterCommand).toBool()) ||
-      (ui->cbRunExitCommand->isChecked() != Settings::value(Settings::Core::EnableExitCommand).toBool()) ||
-      (ui->lineCommandEnter->text() != Settings::value(Settings::Core::ScreenEnterCommand).toString()) ||
-      (ui->lineCommandExit->text() != Settings::value(Settings::Core::ScreenExitCommand).toString()) ||
-      (I18N::nativeTo639Name(ui->comboLanguage->currentText()) != Settings::value(Settings::Core::Language).toString());
+  return (m_cachePath != Settings::value(Settings::Core::FileTransferCachePath).toString()) ||
+         (m_cacheLimitGiB != Settings::value(Settings::Core::FileTransferCacheLimitGiB).toInt()) ||
+         (ui->sbPort->value() != Settings::value(Settings::Core::Port).toInt()) ||
+         (ui->comboInterface->currentData().toString() != Settings::value(Settings::Core::Interface).toString()) ||
+         (LogLevel::fromOption(ui->comboLogLevel->currentData().toString()) !=
+          LogLevel::fromOption(Settings::logLevelText())) ||
+         (ui->groupLogToFile->isChecked() != Settings::value(Settings::Log::ToFile).toBool()) ||
+         (ui->lineLogFilename->text() != Settings::value(Settings::Log::File).toString()) ||
+         (ui->cbPreventSleep->isChecked() != Settings::value(Settings::Core::PreventSleep).toBool()) ||
+         (ui->cbFileTransfer->isChecked() != Settings::value(Settings::Core::FileTransferEnabled).toBool()) ||
+         (ui->cbElevateDaemon->isChecked() != Settings::value(Settings::Daemon::Elevate).toBool()) ||
+         (ui->groupService->isChecked() != (processMode == Settings::ProcessMode::Service)) ||
+         (ui->lineTlsCertPath->text() != Settings::value(Settings::Security::Certificate).toString()) ||
+         (ui->comboTlsKeyLength->currentText() != Settings::value(Settings::Security::KeySize).toString()) ||
+         (ui->groupSecurity->isChecked() != Settings::value(Settings::Security::TlsEnabled).toBool()) ||
+         (ui->cbRequireClientCert->isChecked() != Settings::value(Settings::Security::CheckPeers).toBool()) ||
+         (ui->cbRunEnterCommand->isChecked() != Settings::value(Settings::Core::EnableEnterCommand).toBool()) ||
+         (ui->cbRunExitCommand->isChecked() != Settings::value(Settings::Core::EnableExitCommand).toBool()) ||
+         (ui->lineCommandEnter->text() != Settings::value(Settings::Core::ScreenEnterCommand).toString()) ||
+         (ui->lineCommandExit->text() != Settings::value(Settings::Core::ScreenExitCommand).toString());
+}
 
-  if (!ignoreInterface)
-    modified = modified || ui->comboInterface->currentText() != Settings::value(Settings::Core::Interface).toString();
-  return modified;
+bool SettingsDialog::isModified() const
+{
+  return coreSettingsModified() ||
+         (ui->comboCacheCleanup->currentIndex() !=
+          ui->comboCacheCleanup->findData(Settings::value(Settings::Core::FileTransferCacheCleanup))) ||
+         (ui->rbAutoHide->isChecked() != Settings::value(Settings::Gui::Autohide).toBool()) ||
+         (ui->rbCloseToTray->isChecked() != Settings::value(Settings::Gui::CloseToTray).toBool()) ||
+         (ui->cbAutoUpdate->isChecked() != Settings::value(Settings::Gui::AutoUpdateCheck).toBool()) ||
+         (deskflow::platform::isWindows() &&
+          (ui->cbStartAtLogin->isChecked() != (m_loginStartupState == WindowsLoginStartup::State::Enabled ||
+                                               m_loginStartupState == WindowsLoginStartup::State::OtherInstallation) ||
+           m_loginStartupState == WindowsLoginStartup::State::OtherInstallation)) ||
+         (ui->cbGuiDebug->isChecked() != Settings::value(Settings::Log::GuiDebug).toBool()) ||
+         (ui->cbShowVersion->isChecked() != Settings::value(Settings::Gui::ShowVersionInTitle).toBool()) ||
+         (ui->rbIconMono->isChecked() != Settings::value(Settings::Gui::SymbolicTrayIcon).toBool()) ||
+         (I18N::nativeTo639Name(ui->comboLanguage->currentText()) !=
+          Settings::value(Settings::Core::Language).toString());
 }
 
 bool SettingsDialog::isDefault() const
@@ -705,7 +708,7 @@ void SettingsDialog::resetToDefault()
 void SettingsDialog::setButtonBoxEnabledButtons() const
 {
   const bool modified = isModified();
-  m_buttonBox->enableSave(modified);
+  m_buttonBox->enableSave(modified || m_activeCertificateRegenerated);
   m_buttonBox->enableReset(modified);
   m_buttonBox->enableRestoreDefaults(!isDefault());
 }

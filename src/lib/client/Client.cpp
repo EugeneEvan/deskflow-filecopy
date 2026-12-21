@@ -128,10 +128,11 @@ void Client::connect(size_t addressIndex)
 
     // create the socket
     IDataSocket *socket = m_socketFactory->create(ARCH->getAddrFamily(m_serverAddress.getAddress()), securityLevel);
-    bindNetworkInterface(socket);
 
-    // filter socket messages, including a packetizing filter
+    // Adopt before binding so cleanupStream also releases the socket when
+    // the selected interface is not yet available at startup.
     m_stream = new PacketStreamFilter(m_events, socket, true);
+    bindNetworkInterface(socket);
 
     // connect
     LOG_VERBOSE("connecting to server");

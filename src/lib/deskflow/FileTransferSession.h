@@ -59,6 +59,9 @@ public:
     // Optional caller lifetime, independent of the worker's cancellation
     // generation. Checked before every application callback from pump().
     std::function<bool(quint64)> acceptGeneration;
+    // A superseded cancellation may still need to revoke its own UUID on
+    // the peer. Only an Abort frame is eligible for this exception.
+    std::function<bool(quint64, const QByteArray &)> acceptRetiredAbort;
   };
 
   explicit FileTransferSession(

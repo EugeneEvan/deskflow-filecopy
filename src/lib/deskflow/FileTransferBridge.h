@@ -118,8 +118,6 @@ private:
   bool m_receiveOverflow = false;
   QString m_id;
   QStringList m_publishedRoots;
-  FileTransferSession::State m_lastProgressState = FileTransferSession::State::Cancelled;
-  QString m_lastProgressId;
-  std::chrono::steady_clock::time_point m_lastProgressAt{};
+  fileagent::ProgressThrottle m_progressThrottle;
 };
 } // namespace deskflow

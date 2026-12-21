@@ -196,11 +196,13 @@ private:
     return current;
   }
 
-  void sendProgress(FileTransferSession::Progress progress)
+  void sendProgress(const FileTransferSession::Progress &progress)
   {
+    if (!progressThrottle.accept(generation, progress))
+      return;
     Message message{Type::Progress};
     message.generation = generation;
-    message.progress = std::move(progress);
+    message.progress = progress;
     transport.send(message);
   }
   void cancel(const QString &reason)
@@ -368,6 +370,7 @@ private:
 
   std::shared_ptr<WakeState> wake;
   WindowsTransport transport;
+  ProgressThrottle progressThrottle;
   SourceClipboardTracker source;
   std::unique_ptr<FileTransferSession> session;
   std::unique_ptr<WindowsClipboardImageFile> imageWorker;

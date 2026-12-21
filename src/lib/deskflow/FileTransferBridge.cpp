@@ -46,6 +46,12 @@ std::atomic<uint64_t> receiveToken{0};
 std::vector<FileTransferBridge *> imageBridges;
 QString latestImageRequest;
 
+bool isRetiredTransfer(const QByteArray &bytes, const QString &currentId)
+{
+  const auto id = QUuid::fromRfc4122(bytes);
+  return !id.isNull() && id.toString(QUuid::WithoutBraces) != currentId;
+}
+
 struct ReceivedEnvelope : EventData
 {
   ReceivedEnvelope(uint64_t instance, uint64_t epoch, uint32_t sequence, QByteArray bytes)
@@ -335,6 +341,12 @@ void FileTransferBridge::setNegotiated(bool negotiated)
   if (m_session)
     return;
   FileTransferSession::Callbacks callbacks;
+  // Begin can advance the clipboard lifetime before the worker delivers the
+  // prior batch's publication, progress or cancellation to the desktop core.
+  callbacks.acceptGeneration = [this](quint64 generation) { return generation == m_generation; };
+  callbacks.acceptRetiredAbort = [this](quint64 generation, const QByteArray &id) {
+    return generation < m_generation && isRetiredTransfer(id, m_id);
+  };
   callbacks.send = [this](const QByteArray &bytes) { sendFrame(bytes); };
   callbacks.publish = [this](const QStringList &paths) { publish(paths); };
   callbacks.progress = [this](const auto &update) { progress(update); };
@@ -380,7 +392,7 @@ void FileTransferBridge::offer(const IClipboard *clipboard)
   m_publishFailed = false;
   m_id.clear();
   ++m_generation;
-  m_session->startSend(paths);
+  m_session->startSend(paths, m_generation);
 }
 
 void FileTransferBridge::receive(const QByteArray &payload)
@@ -430,7 +442,7 @@ void FileTransferBridge::dispatchReceived(const QByteArray &payload, uint32_t se
     return;
   }
 #endif
-  m_session->receive(payload);
+  m_session->receive(payload, m_generation);
 }
 
 void FileTransferBridge::cancel(const QString &reason)
@@ -553,7 +565,7 @@ void FileTransferBridge::cancelSession(const QString &reason, bool discardReceiv
   }
 #endif
   if (m_session)
-    m_session->cancel(reason);
+    m_session->cancel(reason, m_generation);
 }
 
 void FileTransferBridge::sendFrame(const QByteArray &bytes)
@@ -647,7 +659,7 @@ void FileTransferBridge::pumpAgent()
       // Abort. Its transfer UUID makes it safe to revoke only that old batch;
       // stale data, publications and progress must still never cross lifetimes.
       if (message.type == Send && message.generation < m_generation && message.payload.size() >= 26 &&
-          static_cast<quint8>(message.payload[5]) == 7)
+          static_cast<quint8>(message.payload[5]) == 7 && isRetiredTransfer(message.payload.mid(6, 16), m_id))
         sendFrame(message.payload);
       continue;
     }
@@ -807,14 +819,9 @@ void FileTransferBridge::progress(const FileTransferSession::Progress &update)
   }
   if (!update.id.isEmpty())
     m_id = update.id;
-  const auto now = std::chrono::steady_clock::now();
-  const bool byteProgress = update.state == Sending || update.state == Receiving;
-  if (byteProgress && update.state == m_lastProgressState && m_id == m_lastProgressId &&
-      now - m_lastProgressAt < std::chrono::milliseconds(150))
+  // The user agent already sampled byte progress before writing to the pipe.
+  if (!m_system && !m_progressThrottle.accept(m_generation, update))
     return;
-  m_lastProgressState = update.state;
-  m_lastProgressId = m_id;
-  m_lastProgressAt = now;
   if (!core::ipc::CoreIpcServer::available())
     return;
   const QJsonObject object{

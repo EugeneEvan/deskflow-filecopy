@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include "arch/Arch.h"
 #include "base/Log.h"
 
 #include <QObject>
@@ -18,6 +19,7 @@ class ServerProxyTests : public QObject
 private Q_SLOTS:
   void initTestCase();
   void cleanupTestCase();
+  void failedInterfaceBindingReleasesSocket();
   void handleKeepAliveAlarm_timeout_queuesDisconnectRequest();
   void handleData_incompleteMessage_queuesDisconnectRequest();
   void parseHandshakeMessage_protocolError_queuesRefusalRequest();
@@ -48,6 +50,7 @@ private Q_SLOTS:
   void remoteFileBeginSurvivesQueuedOwnership();
 
 private:
+  Arch m_arch;
   Log m_log;
   QTemporaryDir m_settingsDirectory;
   QString m_originalSettings;

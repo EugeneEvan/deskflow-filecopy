@@ -25,6 +25,9 @@ private Q_SLOTS:
   void cancelDoesNotSaveEdits();
   void saveAppliesStagedPreferences();
   void saveLanguageAppliesTranslation();
+  void saveRestartPolicy_data();
+  void saveRestartPolicy();
+  void regenerateCertificateAtSamePathRequiresRestart();
   void cacheEditsAreStagedUntilSave_data();
   void cacheEditsAreStagedUntilSave();
   void cacheCleanupSchedule();

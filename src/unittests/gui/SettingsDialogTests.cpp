@@ -23,6 +23,7 @@
 #include <QGroupBox>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QScopeGuard>
@@ -316,6 +317,7 @@ void SettingsDialogTests::saveAppliesStagedPreferences()
   QCOMPARE(dialog.result(), QDialog::Accepted);
   QCOMPARE(Settings::value(Settings::Security::KeySize).toInt(), 4096);
   QVERIFY(Settings::value(Settings::Gui::Autohide).toBool());
+  QVERIFY(dialog.requiresCoreRestart());
 }
 
 void SettingsDialogTests::saveLanguageAppliesTranslation()
@@ -337,9 +339,89 @@ void SettingsDialogTests::saveLanguageAppliesTranslation()
   buttons->button(QDialogButtonBox::Save)->click();
   QCOMPARE(dialog.result(), QDialog::Accepted);
   QCOMPARE(Settings::value(Settings::Core::Language).toString(), QStringLiteral("zh_CN"));
+  QVERIFY(!dialog.requiresCoreRestart());
   QCOMPARE(I18N::currentLanguage(), QStringLiteral("zh_CN"));
   QTRY_VERIFY(dialog.windowTitle() != QStringLiteral("Preferences"));
   QCOMPARE(dialog.windowTitle(), QCoreApplication::translate("SettingsDialog", "Preferences"));
+}
+
+void SettingsDialogTests::saveRestartPolicy_data()
+{
+  QTest::addColumn<QString>("control");
+  QTest::addColumn<bool>("restart");
+  QTest::newRow("unchanged") << QString() << false;
+  QTest::newRow("window") << QStringLiteral("cbShowVersion") << false;
+  QTest::newRow("gui-debug") << QStringLiteral("cbGuiDebug") << false;
+  QTest::newRow("port") << QStringLiteral("sbPort") << true;
+  QTest::newRow("interface") << QStringLiteral("comboInterface") << true;
+  QTest::newRow("logging") << QStringLiteral("comboLogLevel") << true;
+  QTest::newRow("tls") << QStringLiteral("groupSecurity") << true;
+  QTest::newRow("file-copy") << QStringLiteral("cbFileTransfer") << true;
+  QTest::newRow("service-mode") << QStringLiteral("groupService") << true;
+}
+
+void SettingsDialogTests::saveRestartPolicy()
+{
+  QFETCH(QString, control);
+  QFETCH(bool, restart);
+  // The INI backend can return strings, and the log combo stores "INFO" for the default "Info".
+  Settings::setValue(Settings::Core::Port, QStringLiteral("24800"));
+  Settings::setValue(Settings::Core::PreventSleep, QStringLiteral("false"));
+  Settings::setValue(Settings::Log::Level, QStringLiteral("Info"));
+  Settings::setValue(Settings::Core::Interface, QStringLiteral("192.0.2.1"));
+  const ServerConfig config;
+  SettingsDialog dialog(nullptr, config, isolatedStartup());
+  auto *port = dialog.findChild<QSpinBox *>("sbPort");
+  auto *buttons = dialog.findChild<QDialogButtonBox *>();
+  QVERIFY(port && buttons);
+  port->stepUp();
+  port->stepDown();
+  QVERIFY(!buttons->button(QDialogButtonBox::Save)->isEnabled());
+  if (control.isEmpty()) {
+    static_cast<QDialog &>(dialog).accept();
+  } else {
+    auto *widget = dialog.findChild<QWidget *>(control);
+    QVERIFY(widget);
+    if (auto *box = qobject_cast<QCheckBox *>(widget))
+      box->toggle();
+    else if (auto *group = qobject_cast<QGroupBox *>(widget))
+      group->setChecked(!group->isChecked());
+    else if (auto *combo = qobject_cast<QComboBox *>(widget))
+      combo->setCurrentIndex(0);
+    else if (widget == port)
+      port->stepUp();
+    else
+      QFAIL("Unhandled settings control");
+    QVERIFY(buttons->button(QDialogButtonBox::Save)->isEnabled());
+    buttons->button(QDialogButtonBox::Save)->click();
+  }
+  QCOMPARE(dialog.result(), QDialog::Accepted);
+  QCOMPARE(dialog.requiresCoreRestart(), restart);
+  QVERIFY(!dialog.activeCertificateRegenerated());
+}
+
+void SettingsDialogTests::regenerateCertificateAtSamePathRequiresRestart()
+{
+  const auto path = m_temp.filePath(QStringLiteral("regenerated.pem"));
+  Settings::setValue(Settings::Security::Certificate, path);
+  const ServerConfig config;
+  SettingsDialog dialog(nullptr, config, isolatedStartup());
+  auto *regenerate = dialog.findChild<QPushButton *>("btnTlsRegenCert");
+  auto *buttons = dialog.findChild<QDialogButtonBox *>();
+  QVERIFY(regenerate && buttons);
+  QVERIFY(!buttons->button(QDialogButtonBox::Save)->isEnabled());
+  QTimer::singleShot(0, &dialog, [&dialog] {
+    if (auto *message = dialog.findChild<QMessageBox *>())
+      message->accept();
+  });
+  regenerate->click();
+  QVERIFY(QFileInfo(path).size() > 0);
+  QVERIFY(buttons->button(QDialogButtonBox::Save)->isEnabled());
+  buttons->button(QDialogButtonBox::Save)->click();
+  QCOMPARE(dialog.result(), QDialog::Accepted);
+  QCOMPARE(Settings::value(Settings::Security::Certificate).toString(), path);
+  QVERIFY(dialog.activeCertificateRegenerated());
+  QVERIFY(dialog.requiresCoreRestart());
 }
 
 void SettingsDialogTests::cacheCleanupSchedule()
@@ -376,6 +458,7 @@ void SettingsDialogTests::cacheCleanupSchedule()
     combo->setCurrentIndex(combo->findData(choice));
     box->button(QDialogButtonBox::Save)->click();
     QCOMPARE(edit.result(), QDialog::Accepted);
+    QVERIFY(!edit.requiresCoreRestart());
     QCOMPARE(Settings::value(key).toString(), choice);
   }
 
@@ -469,6 +552,7 @@ void SettingsDialogTests::cacheEditsAreStagedUntilSave()
   QCOMPARE(Settings::value(Settings::Core::FileTransferCachePath).toString(), originalPath);
   QCOMPARE(Settings::value(Settings::Core::FileTransferCacheLimitGiB).toInt(), originalLimit);
   buttons->button(save ? QDialogButtonBox::Save : QDialogButtonBox::Cancel)->click();
+  QCOMPARE(dialog.requiresCoreRestart(), save);
   QCOMPARE(Settings::value(Settings::Core::FileTransferCachePath).toString(), save ? chosenPath : originalPath);
   QCOMPARE(Settings::value(Settings::Core::FileTransferCacheLimitGiB).toInt(), save ? 37 : originalLimit);
 }
@@ -563,6 +647,7 @@ void SettingsDialogTests::loginStartupEditsAreStagedUntilSave()
     option->setChecked(true);
     buttons->button(QDialogButtonBox::Save)->click();
     QCOMPARE(dialog.result(), QDialog::Accepted);
+    QVERIFY(!dialog.requiresCoreRestart());
     QCOMPARE(startup.state(), deskflow::gui::WindowsLoginStartup::State::Enabled);
   }
   {
@@ -574,6 +659,7 @@ void SettingsDialogTests::loginStartupEditsAreStagedUntilSave()
     option->setChecked(false);
     buttons->button(QDialogButtonBox::Save)->click();
     QCOMPARE(dialog.result(), QDialog::Accepted);
+    QVERIFY(!dialog.requiresCoreRestart());
     QCOMPARE(startup.state(), deskflow::gui::WindowsLoginStartup::State::Disabled);
   }
 }

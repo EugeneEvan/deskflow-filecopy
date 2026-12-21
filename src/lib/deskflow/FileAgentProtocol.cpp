@@ -276,6 +276,19 @@ bool Decoder::append(const QByteArray &bytes, std::vector<Message> &messages)
   return true;
 }
 
+bool ProgressThrottle::accept(quint64 generation, const FileTransferSession::Progress &update, Clock::time_point now)
+{
+  using enum FileTransferSession::State;
+  if ((update.state == Sending || update.state == Receiving) && update.state == m_state && generation == m_generation &&
+      update.id == m_id && now - m_last < std::chrono::milliseconds(150))
+    return false;
+  m_generation = generation;
+  m_state = update.state;
+  m_id = update.id;
+  m_last = now;
+  return true;
+}
+
 void SourceClipboardTracker::published(quint32 sequence)
 {
   m_sequence = sequence;

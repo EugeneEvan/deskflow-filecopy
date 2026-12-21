@@ -50,6 +50,12 @@ public:
       const Cancelled &cancelled = {}
   );
   static void requireCapacity(quint64 used, quint64 incoming, quint64 limit, qint64 diskAvailable);
+
+private:
+  // Manual cleanup skips the age check only. Both paths protect the same files.
+  static Cleanup cleanBatches(
+      const QString &root, const QDateTime *cutoff, const QStringList &protectedPaths, const Cancelled &cancelled
+  );
 };
 
 } // namespace deskflow

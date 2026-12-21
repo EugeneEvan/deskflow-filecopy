@@ -649,9 +649,12 @@ void MainWindow::openSettingsPage(bool fileTransfer)
     Settings::save();
     disconnect(&dialog, &SettingsDialog::requestRemoveAllSettings, nullptr, nullptr);
 
+    // Replacing the certificate at the same path does not emit settingsChanged.
+    if (dialog.activeCertificateRegenerated())
+      settingsChanged(Settings::Security::Certificate);
     applyConfig();
 
-    if (m_coreProcess.isStarted()) {
+    if (dialog.requiresCoreRestart() && m_coreProcess.isStarted()) {
       m_coreProcess.restart();
     }
   }

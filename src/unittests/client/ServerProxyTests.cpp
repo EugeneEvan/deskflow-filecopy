@@ -22,7 +22,9 @@
 #include "deskflow/Screen.h"
 #include "deskflow/ipc/CoreIpcServer.h"
 #include "io/IStream.h"
+#include "net/IDataSocket.h"
 #include "net/ISocketFactory.h"
+#include "net/SocketException.h"
 #include "server/ClientProxy1_6.h"
 #include "server/ClientProxyFileTransfer.h"
 #include "server/PrimaryClient.h"
@@ -68,9 +70,25 @@ public:
   }
 };
 
-class FakeStream : public deskflow::IStream
+class FakeStream : public IDataSocket
 {
 public:
+  FakeStream() : IDataSocket(nullptr)
+  {
+  }
+  void bind(const NetworkAddress &) override
+  {
+    throw SocketBindException(QStringLiteral("test interface unavailable"));
+  }
+  void connect(const NetworkAddress &) override
+  {
+    QFAIL("Unexpected connection on a fake socket");
+  }
+  bool isFatal() const override
+  {
+    return false;
+  }
+
   void push(const std::string &bytes)
   {
     m_chunks.push_back(bytes);
@@ -625,6 +643,7 @@ const Client::DisconnectRequest *disconnectRequest(const RecordingEventQueue &ev
 
 void ServerProxyTests::initTestCase()
 {
+  m_arch.init();
   (void)testAppUtil();
   m_log.setFilter(LogLevel::Level::Debug);
   QVERIFY(m_settingsDirectory.isValid());
@@ -635,6 +654,42 @@ void ServerProxyTests::initTestCase()
 void ServerProxyTests::cleanupTestCase()
 {
   Settings::setSettingsFile(m_originalSettings);
+}
+
+void ServerProxyTests::failedInterfaceBindingReleasesSocket()
+{
+  struct Factory : UnusedSocketFactory
+  {
+    struct Socket : FakeStream
+    {
+      explicit Socket(int &count) : destroyed(count)
+      {
+      }
+      ~Socket() override
+      {
+        ++destroyed;
+      }
+      int &destroyed;
+    };
+    IDataSocket *create(IArchNetwork::AddressFamily, SecurityLevel) const override
+    {
+      ++created;
+      return new Socket(destroyed);
+    }
+    mutable int created = 0;
+    mutable int destroyed = 0;
+  };
+  RecordingEventQueue events;
+  deskflow::Screen screen(new MemoryScreen(&events), &events);
+  auto *factory = new Factory;
+  Client client(&events, "test-client", NetworkAddress("127.0.0.1", 24800), factory, &screen);
+  const auto original = Settings::value(Settings::Core::Interface);
+  Settings::setValue(Settings::Core::Interface, QStringLiteral("127.0.0.1"));
+  for (int i = 0; i < 3; ++i)
+    client.connect();
+  Settings::setValue(Settings::Core::Interface, original);
+  QCOMPARE(factory->created, 3);
+  QCOMPARE(factory->destroyed, factory->created);
 }
 
 void ServerProxyTests::handleKeepAliveAlarm_timeout_queuesDisconnectRequest()

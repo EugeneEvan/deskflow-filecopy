@@ -111,6 +111,23 @@ private Q_SLOTS:
     QVERIFY(QFileInfo::exists(root.filePath("personal.txt")));
   }
 
+  void manualCleanupPreservesUnexpectedLayoutAndRemovesFreshManagedBatch()
+  {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const auto unexpected = FileTransferCache::createBatch(root.path());
+    const auto fresh = FileTransferCache::createBatch(root.path());
+    QVERIFY(write(unexpected + "/personal.txt"));
+    QVERIFY(write(unexpected + "/files/received.bin"));
+    QVERIFY(write(fresh + "/files/received.bin"));
+    const auto result = FileTransferCache::clean(root.path());
+    QCOMPARE(result.removedBatches, 1U);
+    QCOMPARE(result.protectedBatches, 0U);
+    QVERIFY(QFileInfo::exists(unexpected + "/personal.txt"));
+    QVERIFY(QFileInfo::exists(unexpected + "/files/received.bin"));
+    QVERIFY(!QFileInfo::exists(fresh));
+  }
+
   void activeRootCannotBeCleaned()
   {
     QTemporaryDir root;
@@ -364,6 +381,7 @@ private Q_SLOTS:
     QCOMPARE(result.removedBatches, 0);
     QCOMPARE(result.errors.size(), 1);
     QVERIFY(QFileInfo::exists(file));
+    QVERIFY(QFileInfo::exists(sibling));
     QCOMPARE(FileTransferCache::clean(root.path()).removedBatches, 1);
 #else
     QSKIP("Windows file sharing test");

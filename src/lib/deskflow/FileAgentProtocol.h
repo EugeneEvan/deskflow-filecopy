@@ -4,6 +4,7 @@
  */
 #pragma once
 #include "deskflow/FileTransferSession.h"
+#include <chrono>
 #include <optional>
 #include <vector>
 
@@ -44,6 +45,21 @@ struct Message
 QByteArray encode(const Message &message);
 bool decode(const QByteArray &bytes, Message &message);
 bool validEnvelope(const QByteArray &bytes);
+
+// Apply once at the producer, before encoding progress for either IPC path.
+class ProgressThrottle
+{
+  using Clock = std::chrono::steady_clock;
+
+public:
+  bool accept(quint64 generation, const FileTransferSession::Progress &update, Clock::time_point now = Clock::now());
+
+private:
+  quint64 m_generation = 0;
+  FileTransferSession::State m_state = FileTransferSession::State::Cancelled;
+  QString m_id;
+  Clock::time_point m_last{};
+};
 
 // Source revisions belong to the user's clipboard observations, independently
 // of the core's transfer generations. Native sequence numbers may wrap.

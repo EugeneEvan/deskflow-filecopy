@@ -12,6 +12,7 @@ private Q_SLOTS:
   void fragmentedFrames();
   void rejectsUnboundedAndUnknownMessages();
   void rejectsInvalidProgress();
+  void limitsByteProgressButDeliversTransitionsImmediately();
   void publicationLifetime();
   void sourceNotifications();
   void sourceChangesInvalidatePendingStart();

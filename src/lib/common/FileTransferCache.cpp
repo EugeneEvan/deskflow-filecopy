@@ -175,24 +175,22 @@ bool protectedBatch(const QString &batch, const QStringList &paths)
   });
 }
 
-// Manual cleanup keeps the native clipboard open. Automatic cleanup only
-// takes a short snapshot after validating a candidate batch.
+// Snapshot the native clipboard only after validating a candidate batch.
+// Directory scans and deletions must not hold the system clipboard open.
 struct ClipboardGuard
 {
   QStringList paths;
 #ifdef Q_OS_WIN
-  bool opened = false;
-  explicit ClipboardGuard(bool strict = false)
+  ClipboardGuard()
   {
-    opened = OpenClipboard(nullptr);
-    require(opened, "file cache: clipboard is busy; try cleanup again");
+    require(OpenClipboard(nullptr), "file cache: clipboard is busy; try cleanup again");
     try {
       if (!IsClipboardFormatAvailable(CF_HDROP))
         return;
       const auto drop = static_cast<HDROP>(GetClipboardData(CF_HDROP));
       require(drop != nullptr, "file cache: cannot inspect current clipboard");
       const auto count = DragQueryFileW(drop, 0xffffffff, nullptr, 0);
-      require(!strict || count > 0, "file cache: invalid clipboard file list");
+      require(count > 0, "file cache: invalid clipboard file list");
       require(count <= 10000, "file cache: clipboard has too many paths");
       quint64 characters = 0;
       for (UINT i = 0; i < count; ++i) {
@@ -207,19 +205,17 @@ struct ClipboardGuard
             "file cache: clipboard path changed while inspecting"
         );
         const auto path = QString::fromWCharArray(value.c_str());
-        require(!strict || QDir::isAbsolutePath(path), "file cache: invalid clipboard file path");
+        require(QDir::isAbsolutePath(path), "file cache: invalid clipboard file path");
         paths.append(path);
       }
     } catch (...) {
       CloseClipboard();
-      opened = false;
       throw;
     }
   }
   ~ClipboardGuard()
   {
-    if (opened)
-      CloseClipboard();
+    CloseClipboard();
   }
 #endif
 };
@@ -239,10 +235,10 @@ bool oldEnough(const QFileInfo &info, const QDateTime &cutoff)
 }
 
 // Check the entire batch before touching even the first sibling of a locked file.
-bool canExpire(const QString &path, const QDateTime &cutoff)
+bool canRemove(const QString &path, const QDateTime *cutoff)
 {
   const QFileInfo info(path);
-  if (!oldEnough(info, cutoff))
+  if (cutoff && !oldEnough(info, *cutoff))
     return false;
   require(info.isReadable() && info.isWritable(), "file cache: inaccessible cache entry");
 #ifdef Q_OS_WIN
@@ -260,8 +256,8 @@ bool canExpire(const QString &path, const QDateTime &cutoff)
   return true;
 }
 
-bool canExpireBatch(
-    const QString &batch, const QStringList &children, const QDateTime &cutoff,
+bool canRemoveBatch(
+    const QString &batch, const QStringList &children, const QDateTime *cutoff,
     const FileTransferCache::Cancelled &cancelled
 )
 {
@@ -276,10 +272,10 @@ bool canExpireBatch(
     checkCancelled(cancelled);
     if (child != marker && child != payload && !child.startsWith(prefix))
       return false;
-    if (!canExpire(child, cutoff))
+    if (!canRemove(child, cutoff))
       return false;
   }
-  return canExpire(batch, cutoff);
+  return canRemove(batch, cutoff);
 }
 
 void removeEntries(const QString &batch, QStringList &children, const FileTransferCache::Cancelled &cancelled)
@@ -396,35 +392,7 @@ void FileTransferCache::removeBatch(const QString &root, const QString &batch, c
 FileTransferCache::Cleanup
 FileTransferCache::clean(const QString &root, const QStringList &protectedPaths, const Cancelled &cancelled)
 {
-  const auto path = validatedRoot(root);
-  Cleanup result;
-  if (!QFileInfo::exists(path))
-    return result;
-  const auto guard = lock(path);
-  ClipboardGuard clipboard;
-  const auto protectedFiles = protectedPaths + clipboard.paths;
-  QDirIterator children(path, QDir::Dirs | QDir::NoDotAndDotDot);
-  quint32 scanned = 0;
-  while (children.hasNext()) {
-    checkCancelled(cancelled);
-    require(++scanned <= 100000, "file cache: too many batch folders");
-    children.next();
-    const auto child = children.fileInfo();
-    const auto batch = child.absoluteFilePath();
-    if (!isManaged(path, batch))
-      continue;
-    if (protectedBatch(batch, protectedFiles)) {
-      ++result.protectedBatches;
-      continue;
-    }
-    try {
-      removeBatch(path, batch, cancelled);
-      ++result.removedBatches;
-    } catch (const std::exception &error) {
-      result.errors.append(child.fileName() + QStringLiteral(": ") + QString::fromUtf8(error.what()));
-    }
-  }
-  return result;
+  return cleanBatches(root, nullptr, protectedPaths, cancelled);
 }
 
 FileTransferCache::Cleanup FileTransferCache::cleanBefore(
@@ -432,6 +400,13 @@ FileTransferCache::Cleanup FileTransferCache::cleanBefore(
 )
 {
   require(cutoff.isValid() && cutoff <= QDateTime::currentDateTimeUtc(), "file cache: invalid cleanup cutoff");
+  return cleanBatches(root, &cutoff, protectedPaths, cancelled);
+}
+
+FileTransferCache::Cleanup FileTransferCache::cleanBatches(
+    const QString &root, const QDateTime *cutoff, const QStringList &protectedPaths, const Cancelled &cancelled
+)
+{
   const auto path = validatedRoot(root);
   Cleanup result;
   if (!QFileInfo::exists(path))
@@ -445,19 +420,19 @@ FileTransferCache::Cleanup FileTransferCache::cleanBefore(
     const auto entry = batches.nextFileInfo();
     const auto batch = entry.absoluteFilePath();
     try {
-      if (!oldEnough(entry, cutoff) || !isManaged(path, batch))
+      if ((cutoff && !oldEnough(entry, *cutoff)) || !isManaged(path, batch))
         continue;
       Usage usage;
       QStringList children;
       walk(batch, usage, &children, cancelled);
-      if (!canExpireBatch(batch, children, cutoff, cancelled) || !isManaged(path, batch))
+      if (!canRemoveBatch(batch, children, cutoff, cancelled) || !isManaged(path, batch))
         continue;
       auto files = protectedPaths;
 #ifdef Q_OS_WIN
       const auto sequence = GetClipboardSequenceNumber();
       require(sequence != 0, "file cache: cannot identify current clipboard");
       {
-        ClipboardGuard clipboard(true);
+        ClipboardGuard clipboard;
         files += clipboard.paths;
       }
       const auto interrupted = [&] {
