@@ -23,5 +23,6 @@ private Q_SLOTS:
   void imageMessagesRejectInvalidFields();
   void imageMessagesRejectMalformedPayloads();
   void pipeEofDisablesTransport();
+  void pipeDataAndAckWakeWithoutPolling();
   void stalledPipeHasBoundedQueueAndStop();
 };

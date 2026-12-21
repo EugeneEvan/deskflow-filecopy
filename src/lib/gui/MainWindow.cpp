@@ -27,6 +27,7 @@
 #include "gui/FileTransferIndicator.h"
 #include "gui/Messages.h"
 #include "gui/TlsUtility.h"
+#include "gui/TrayActivation.h"
 #include "gui/core/CoreProcess.h"
 #include "gui/ipc/DaemonIpcClient.h"
 #include "gui/widgets/LogDock.h"
@@ -519,13 +520,18 @@ void MainWindow::serverConfigSaving()
 
 void MainWindow::trayIconActivated(QSystemTrayIcon::ActivationReason reason)
 {
-  if (reason != QSystemTrayIcon::Trigger)
+  const bool failed = m_transferIndicator->visualState() == FileTransferIndicator::VisualState::Failed;
+  switch (trayAction(reason, isVisible(), failed)) {
+  case TrayAction::Ignore:
     return;
-  if (m_transferIndicator->visualState() == FileTransferIndicator::VisualState::Failed) {
+  case TrayAction::Hide:
+    hide();
+    return;
+  case TrayAction::Show:
     showAndActivate();
-    m_transferIndicator->acknowledgeFailure();
-  } else {
-    isVisible() ? hide() : showAndActivate();
+    if (failed)
+      m_transferIndicator->acknowledgeFailure();
+    return;
   }
 }
 

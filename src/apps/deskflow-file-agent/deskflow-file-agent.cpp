@@ -15,6 +15,7 @@
 #include <QTimer>
 #include <QUuid>
 #include <ShlObj_core.h>
+#include <mutex>
 #include <optional>
 #include <shellapi.h>
 #include <string>
@@ -28,10 +29,32 @@ QString transferId(const QByteArray &bytes)
   return QUuid::fromRfc4122(bytes.mid(6, 16)).toString(QUuid::WithoutBraces);
 }
 
-class Agent
+class Agent : public QObject
 {
+  // Both workers can outlive the agent. Keep the receiver valid through
+  // posting and let QObject discard queued calls when the agent is destroyed.
+  struct WakeState
+  {
+    explicit WakeState(Agent *agent) : target(agent)
+    {
+    }
+
+    void notify()
+    {
+      std::lock_guard lock(mutex);
+      if (target && !pending)
+        pending = QMetaObject::invokeMethod(target, &Agent::drain, Qt::QueuedConnection);
+    }
+
+    std::mutex mutex;
+    Agent *target;
+    bool pending = false;
+  };
+
 public:
-  Agent(HANDLE input, HANDLE output) : transport(input, output, {})
+  Agent(HANDLE input, HANDLE output)
+      : wake(std::make_shared<WakeState>(this)),
+        transport(input, output, [state = wake] { state->notify(); })
   {
     window = CreateWindowExW(
         0, L"STATIC", L"Deskflow File Agent", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr
@@ -40,8 +63,12 @@ public:
       transport.stop();
     source.published(GetClipboardSequenceNumber());
   }
-  ~Agent()
+  ~Agent() override
   {
+    {
+      std::lock_guard lock(wake->mutex);
+      wake->target = nullptr;
+    }
     transport.stop();
     imageWorker.reset();
     session.reset();
@@ -50,6 +77,23 @@ public:
   }
 
   void tick()
+  {
+    pump(true);
+  }
+
+private:
+  void drain()
+  {
+    {
+      // Claim the notification before taking either queue. Anything posted
+      // while pumping must schedule the next turn on the agent thread.
+      std::lock_guard lock(wake->mutex);
+      wake->pending = false;
+    }
+    pump(false);
+  }
+
+  void pump(bool pollClipboard)
   {
     if (transport.failed()) {
       QCoreApplication::quit();
@@ -64,7 +108,7 @@ public:
     }
     if (!session)
       return;
-    if (imageWorker) {
+    if (pollClipboard && imageWorker) {
       for (const auto &result : imageWorker->take()) {
         if (result.state == QStringLiteral("ready"))
           source.published(result.sequence);
@@ -78,15 +122,15 @@ public:
     }
     // Secure desktop hides the user clipboard from this process. Preserve the
     // original sequence until Default is accessible, then check before publish.
-    if (active && defaultDesktop() && GetClipboardSequenceNumber() != sequence)
+    if (active && GetClipboardSequenceNumber() != sequence && defaultDesktop())
       cancel(QStringLiteral("Clipboard changed; previous transfer cancelled"));
-    observeSource();
+    if (pollClipboard)
+      observeSource();
     session->pump();
     if (!pendingRoots.isEmpty())
       publishPending();
   }
 
-private:
   QStringList sourceRoots()
   {
     // Only clipboard memory is inspected here. All filesystem validation and
@@ -173,6 +217,7 @@ private:
       if (session)
         return false;
       FileTransferSession::Callbacks callbacks;
+      callbacks.wake = [state = wake] { state->notify(); };
       callbacks.acceptGeneration = [this](quint64 eventGeneration) { return eventGeneration == generation; };
       callbacks.send = [this](const QByteArray &bytes) {
         Message message{Type::Send};
@@ -321,6 +366,7 @@ private:
     active = false;
   }
 
+  std::shared_ptr<WakeState> wake;
   WindowsTransport transport;
   SourceClipboardTracker source;
   std::unique_ptr<FileTransferSession> session;
@@ -358,6 +404,8 @@ int main(int argc, char **argv)
   Log log;
   Agent agent(input, output);
   QTimer timer;
+  // Poll native clipboard changes and pending publication, independently of
+  // pipe and session wake-ups for data and acknowledgements.
   QObject::connect(&timer, &QTimer::timeout, [&agent] { agent.tick(); });
   timer.start(10);
   return application.exec();

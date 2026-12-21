@@ -85,6 +85,10 @@ public:
   {
     return m_buffer.isEmpty() && !m_failed;
   }
+  qsizetype bufferedBytes() const
+  {
+    return m_buffer.size();
+  }
 
 private:
   QByteArray m_buffer;

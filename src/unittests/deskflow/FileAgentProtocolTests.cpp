@@ -6,6 +6,7 @@
 #include "deskflow/FileAgentProtocol.h"
 #include "deskflow/WindowsFileAgentTransport.h"
 #include <QElapsedTimer>
+#include <QSemaphore>
 
 #ifdef Q_OS_WIN
 #define WIN32_LEAN_AND_MEAN
@@ -333,6 +334,51 @@ void FileAgentProtocolTests::pipeEofDisablesTransport()
   QTRY_VERIFY_WITH_TIMEOUT(transport.failed(), 1000);
   QVERIFY(!transport.send(Message{Type::Ready}));
   CloseHandle(outputRead);
+#else
+  QSKIP("Windows pipe transport");
+#endif
+}
+
+void FileAgentProtocolTests::pipeDataAndAckWakeWithoutPolling()
+{
+#ifdef Q_OS_WIN
+  HANDLE dataRead = nullptr, dataWrite = nullptr, ackRead = nullptr, ackWrite = nullptr;
+  QVERIFY(CreatePipe(&dataRead, &dataWrite, nullptr, 64 * 1024));
+  QVERIFY(CreatePipe(&ackRead, &ackWrite, nullptr, 64 * 1024));
+  const auto dataReady = std::make_shared<QSemaphore>();
+  const auto ackReady = std::make_shared<QSemaphore>();
+  WindowsTransport agent(ackRead, dataWrite, [ackReady] { ackReady->release(); });
+  WindowsTransport core(dataRead, ackWrite, [dataReady] { dataReady->release(); });
+
+  // A full chunk plus its envelope always spans the production pipe capacity.
+  // Deliver each ACK before sending the next chunk so polling delays accumulate.
+  Message data{Type::Send}, ack{Type::Receive};
+  data.generation = ack.generation = 1;
+  data.payload = QByteArray("DFF1\x01\x03", 6) + QByteArray(16, 'i') + QByteArray(4, '\0');
+  ack.payload = data.payload;
+  ack.payload[5] = 6;
+  data.payload.append(64 * 1024, 'x');
+  QElapsedTimer timer;
+  timer.start();
+  for (int i = 0; i < 96; ++i) {
+    data.payload[25] = ack.payload[25] = char(i);
+    QVERIFY(agent.send(data));
+    QVERIFY(dataReady->tryAcquire(1, 1000));
+    const auto frames = core.take();
+    QCOMPARE(frames.size(), size_t(1));
+    QCOMPARE(frames.front().payload, data.payload);
+    QVERIFY(core.send(ack));
+    QVERIFY(ackReady->tryAcquire(1, 1000));
+    const auto replies = agent.take();
+    QCOMPARE(replies.size(), size_t(1));
+    QCOMPARE(replies.front().payload, ack.payload);
+  }
+  qInfo() << "96 local 64 KiB file agent data/ACK round trips (ms):" << timer.elapsed();
+
+  // Closing an idle endpoint must release its peer even while both objects
+  // are still alive. A blocked reader must not hold the write end open.
+  agent.stop();
+  QTRY_VERIFY_WITH_TIMEOUT(core.failed(), 1000);
 #else
   QSKIP("Windows pipe transport");
 #endif

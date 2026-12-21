@@ -5,9 +5,11 @@
 
 #include "FileTransferIndicatorTests.h"
 #include "gui/FileTransferIndicator.h"
+#include "gui/TrayActivation.h"
 
 #include <QPainter>
 #include <QSignalSpy>
+#include <QWidget>
 
 using deskflow::gui::FileTransferIndicator;
 using deskflow::gui::FileTransferProgressModel;
@@ -32,6 +34,34 @@ QIcon baseIcon()
   return QIcon(pixmap);
 }
 } // namespace
+
+void FileTransferIndicatorTests::trayClicksRestoreWindow()
+{
+  using deskflow::gui::trayAction;
+  using deskflow::gui::TrayAction;
+  using Tray = QSystemTrayIcon;
+  for (const auto reason : {Tray::Context, Tray::MiddleClick, Tray::Unknown}) {
+    QCOMPARE(trayAction(reason, true, true), TrayAction::Ignore);
+    QCOMPARE(trayAction(reason, false, false), TrayAction::Ignore);
+  }
+  QCOMPARE(trayAction(Tray::Trigger, true, true), TrayAction::Show);
+#ifdef Q_OS_WIN
+  QWidget window;
+  for (const auto reason : {Tray::DoubleClick, Tray::Trigger, Tray::DoubleClick, Tray::Trigger}) {
+    QCOMPARE(trayAction(reason, window.isVisible(), false), TrayAction::Show);
+    window.showNormal();
+    QVERIFY(window.isVisible());
+    QVERIFY(!window.isMinimized());
+  }
+  window.showMinimized();
+  QVERIFY(window.isMinimized());
+  QCOMPARE(trayAction(Tray::Trigger, window.isVisible(), false), TrayAction::Show);
+  QCOMPARE(trayAction(Tray::DoubleClick, window.isVisible(), true), TrayAction::Show);
+#else
+  QCOMPARE(trayAction(Tray::Trigger, true, false), TrayAction::Hide);
+  QCOMPARE(trayAction(Tray::DoubleClick, false, false), TrayAction::Ignore);
+#endif
+}
 
 void FileTransferIndicatorTests::preparingAndVerifyingDoNotClaimPercentage()
 {

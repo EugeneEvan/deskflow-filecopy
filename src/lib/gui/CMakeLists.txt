@@ -35,6 +35,7 @@ add_library(${target} STATIC
   StyleUtils.h
   TlsUtility.cpp
   TlsUtility.h
+  TrayActivation.h
   VersionChecker.cpp
   VersionChecker.h
   WindowsLoginStartup.cpp

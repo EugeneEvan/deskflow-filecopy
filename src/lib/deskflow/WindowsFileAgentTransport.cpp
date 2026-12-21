@@ -91,6 +91,8 @@ struct WindowsTransport::State : std::enable_shared_from_this<State>
   HANDLE output = nullptr;
   HANDLE process = nullptr;
   HANDLE job = nullptr;
+  Handle readerThread;
+  Handle writerThread;
   std::deque<QByteArray> outgoing;
   qsizetype outgoingBytes = 0;
   std::vector<Message> incoming;
@@ -103,14 +105,27 @@ struct WindowsTransport::State : std::enable_shared_from_this<State>
     return false;
   }
 
+  bool registerWorker(Handle &thread)
+  {
+    std::lock_guard lock(mutex);
+    return !stopping &&
+           DuplicateHandle(
+               GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &thread.value, THREAD_TERMINATE, FALSE, 0
+           );
+  }
+
   void stop()
   {
     if (stopping.exchange(true))
       return;
     {
       std::lock_guard lock(mutex);
-      // Termination closes the opposite pipe ends, releasing blocked writes.
-      // No join or process wait is performed by the keyboard event thread.
+      // Interrupt pending synchronous I/O even if the other endpoint is idle.
+      // Only the worker closes its own pipe. Never join on the input thread.
+      if (readerThread.value)
+        CancelSynchronousIo(readerThread.value);
+      if (writerThread.value)
+        CancelSynchronousIo(writerThread.value);
       if (process)
         TerminateProcess(process, 1);
       outgoing.clear();
@@ -125,6 +140,11 @@ struct WindowsTransport::State : std::enable_shared_from_this<State>
   {
     const auto self = shared_from_this();
     std::thread([self] {
+      Handle pipe{std::exchange(self->output, nullptr)};
+      if (!self->registerWorker(self->writerThread)) {
+        self->stop();
+        return;
+      }
       while (!self->stopping) {
         QByteArray bytes;
         {
@@ -139,7 +159,7 @@ struct WindowsTransport::State : std::enable_shared_from_this<State>
         qsizetype offset = 0;
         while (!self->stopping && offset < bytes.size()) {
           DWORD written = 0;
-          if (!WriteFile(self->output, bytes.constData() + offset, DWORD(bytes.size() - offset), &written, nullptr) ||
+          if (!WriteFile(pipe.value, bytes.constData() + offset, DWORD(bytes.size() - offset), &written, nullptr) ||
               !written) {
             self->stop();
             return;
@@ -149,47 +169,53 @@ struct WindowsTransport::State : std::enable_shared_from_this<State>
       }
     }).detach();
     std::thread([self] {
+      Handle pipe{std::exchange(self->input, nullptr)};
+      if (!self->registerWorker(self->readerThread)) {
+        self->stop();
+        return;
+      }
       Decoder decoder;
       while (!self->stopping) {
-        DWORD available = 0;
-        if (!PeekNamedPipe(self->input, nullptr, 0, nullptr, &available, nullptr)) {
-          self->stop();
-          return;
-        }
-        if (!available) {
-          Sleep(5);
-          continue;
-        }
-        QByteArray bytes(qMin<DWORD>(available, 64 * 1024), Qt::Uninitialized);
+        // ReadFile sleeps only this dedicated thread until bytes arrive.
+        // A 64 KiB data chunk and its header can span multiple pipe reads.
+        QByteArray bytes(64 * 1024, Qt::Uninitialized);
         DWORD read = 0;
-        if (!ReadFile(self->input, bytes.data(), DWORD(bytes.size()), &read, nullptr) || !read) {
+        if (!ReadFile(pipe.value, bytes.data(), DWORD(bytes.size()), &read, nullptr) || !read) {
           self->stop();
           return;
         }
         bytes.resize(read);
         std::vector<Message> messages;
+        const auto available = decoder.bufferedBytes() + bytes.size();
         if (!decoder.append(bytes, messages)) {
           self->stop();
           return;
         }
-        bool overflow = false;
+        if (messages.empty())
+          continue;
+        // Exclude any partial next frame. The decoded wire length already
+        // includes all headers, without re-encoding payloads under the lock.
+        const auto decoded = available - decoder.bufferedBytes();
+        bool notify = false;
+        bool overflow;
         {
           std::lock_guard lock(self->mutex);
-          for (auto &message : messages) {
-            const auto size = encode(message).size();
-            if (self->incoming.size() >= maxQueuedMessages || self->incomingBytes + size > maxQueuedBytes) {
-              overflow = true;
-              break;
-            }
-            self->incomingBytes += size;
-            self->incoming.push_back(std::move(message));
+          if (self->stopping)
+            return;
+          overflow = self->incoming.size() + messages.size() > maxQueuedMessages ||
+                     self->incomingBytes + decoded > maxQueuedBytes;
+          if (!overflow) {
+            notify = self->incoming.empty();
+            self->incomingBytes += decoded;
+            for (auto &message : messages)
+              self->incoming.push_back(std::move(message));
           }
         }
         if (overflow) {
           self->stop();
           return;
         }
-        if (!messages.empty() && self->wake)
+        if (notify && self->wake)
           self->wake();
       }
     }).detach();
