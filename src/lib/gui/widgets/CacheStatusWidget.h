@@ -4,6 +4,7 @@
  */
 #pragma once
 
+#include <QDateTime>
 #include <QWidget>
 #include <memory>
 
@@ -12,6 +13,8 @@ class QPushButton;
 class QTimer;
 
 namespace deskflow::gui {
+
+QDateTime cacheCleanupCutoff(const QString &period, const QDateTime &last, const QDateTime &now);
 
 class CacheStatusWidget : public QWidget
 {
@@ -29,6 +32,7 @@ protected:
 
 private:
   struct Work;
+  QDateTime cleanupDue(const QDateTime &now) const;
   void finishInspection();
   void updateText();
   QLabel *m_title = nullptr;

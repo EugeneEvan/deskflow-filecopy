@@ -17,9 +17,24 @@
 #include <QVBoxLayout>
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <thread>
 
 namespace deskflow::gui {
+
+QDateTime cacheCleanupCutoff(const QString &period, const QDateTime &last, const QDateTime &now)
+{
+  if (!last.isValid() || !now.isValid() || last >= now)
+    return {};
+  if (period == QStringLiteral("daily") && last.addDays(1) <= now)
+    return now.addDays(-1);
+  if (period == QStringLiteral("weekly") && last.addDays(7) <= now)
+    return now.addDays(-7);
+  if (period == QStringLiteral("monthly") && last.addMonths(1) <= now)
+    // A month ending on February 29 can have started on January 31.
+    return std::max(last, now.addMonths(-1));
+  return {};
+}
 
 struct CacheStatusWidget::Work
 {
@@ -27,6 +42,8 @@ struct CacheStatusWidget::Work
   std::atomic_bool done{false};
   FileTransferCache::Usage usage;
   QString error;
+  QDateTime cleanedAt;
+  QString cleanupError;
 };
 
 CacheStatusWidget::CacheStatusWidget(QWidget *parent) : QWidget(parent)
@@ -62,7 +79,43 @@ CacheStatusWidget::CacheStatusWidget(QWidget *parent) : QWidget(parent)
   m_timer->setInterval(100);
   connect(m_timer, &QTimer::timeout, this, &CacheStatusWidget::finishInspection);
   connect(m_manage, &QPushButton::clicked, this, &CacheStatusWidget::manageRequested);
+#ifdef Q_OS_WIN
+  auto *schedule = new QTimer(this);
+  schedule->setTimerType(Qt::VeryCoarseTimer);
+  connect(schedule, &QTimer::timeout, this, [this] {
+    if (!m_work && cleanupDue(QDateTime::currentDateTimeUtc()).isValid())
+      refresh();
+  });
+  schedule->start(std::chrono::minutes(15));
+  connect(Settings::instance(), &Settings::settingsChanged, this, [this](const QString &key) {
+    if (key == Settings::Core::FileTransferCacheCleanup || key == Settings::Core::FileTransferCachePath ||
+        key == Settings::Core::FileTransferEnabled) {
+      // Give a newly selected folder or retention policy a full period before its first cleanup.
+      Settings::setValue(Settings::Gui::FileTransferCacheLastCleanup, {});
+      refresh();
+    }
+  });
+#endif
   refresh();
+}
+
+QDateTime CacheStatusWidget::cleanupDue(const QDateTime &now) const
+{
+#ifdef Q_OS_WIN
+  const auto period = Settings::value(Settings::Core::FileTransferCacheCleanup).toString();
+  if (period == QStringLiteral("off") || !Settings::value(Settings::Core::FileTransferEnabled).toBool())
+    return {};
+  const auto last =
+      QDateTime::fromString(Settings::value(Settings::Gui::FileTransferCacheLastCleanup).toString(), Qt::ISODateWithMs);
+  if (!last.isValid() || last > now) {
+    Settings::setValue(Settings::Gui::FileTransferCacheLastCleanup, now.toString(Qt::ISODateWithMs));
+    return {};
+  }
+  return cacheCleanupCutoff(period, last, now);
+#else
+  Q_UNUSED(now)
+  return {};
+#endif
 }
 
 CacheStatusWidget::~CacheStatusWidget()
@@ -91,9 +144,24 @@ void CacheStatusWidget::refresh()
     m_work = std::make_shared<Work>();
     updateText();
     // The worker owns only its result and path, never this widget or any Qt UI object.
-    std::thread([work = m_work, path = m_path] {
+    const auto now = QDateTime::currentDateTimeUtc();
+    const auto cutoff = cleanupDue(now);
+    std::thread([work = m_work, path = m_path, cutoff, now] {
+      const auto cancelled = [work] { return work->cancelled.load(); };
+      if (cutoff.isValid() && !cancelled()) {
+        try {
+          const auto result = FileTransferCache::cleanBefore(path, cutoff, {}, cancelled);
+          if (result.errors.isEmpty())
+            work->cleanedAt = now;
+          else
+            work->cleanupError = result.errors.first();
+        } catch (const std::exception &error) {
+          // A transfer or a busy clipboard defers cleanup without masking the usage display.
+          work->cleanupError = QString::fromUtf8(error.what());
+        }
+      }
       try {
-        work->usage = FileTransferCache::inspect(path, [work] { return work->cancelled.load(); });
+        work->usage = FileTransferCache::inspect(path, cancelled);
       } catch (const std::exception &error) {
         work->error = QString::fromUtf8(error.what());
       }
@@ -117,6 +185,10 @@ void CacheStatusWidget::finishInspection()
     refresh();
     return;
   }
+  if (work->cleanedAt.isValid())
+    Settings::setValue(Settings::Gui::FileTransferCacheLastCleanup, work->cleanedAt.toString(Qt::ISODateWithMs));
+  if (!work->cleanupError.isEmpty())
+    qDebug() << "Automatic file cache cleanup deferred:" << work->cleanupError;
   m_error = work->error;
   m_bytes = work->usage.bytes;
   m_inspected = m_error.isEmpty();

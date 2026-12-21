@@ -6,17 +6,33 @@
 
 #include "HelpDialog.h"
 #include <common/Constants.h>
+#include <common/I18N.h>
 
 #include <QDesktopServices>
+#include <QDir>
 #include <QEvent>
+#include <QFileInfo>
 #include <QPushButton>
 #include <QTextBrowser>
 #include <QVBoxLayout>
-#include <qfile.h>
+
+namespace {
+QUrl localizedHelp(const QUrl &source)
+{
+  if (!source.isLocalFile() || I18N::currentLanguage() != QStringLiteral("zh_CN"))
+    return source;
+
+  const QFileInfo page(source.toLocalFile());
+  const QFileInfo translated(page.dir(), QStringLiteral("zh_CN/") + page.fileName());
+  if (!translated.isFile() || !translated.isReadable())
+    return source;
+  return QUrl::fromLocalFile(translated.absoluteFilePath());
+}
+} // namespace
 
 HelpDialog::HelpDialog(QWidget *parent, const QUrl &source)
     : QDialog(parent),
-      m_initialSource{source},
+      m_initialSource{localizedHelp(source)},
       m_btnBack{new QPushButton(this)},
       m_btnHome{new QPushButton(this)},
       m_browser{new QTextBrowser(this)},
@@ -41,10 +57,10 @@ HelpDialog::HelpDialog(QWidget *parent, const QUrl &source)
   m_browser->setOpenExternalLinks(false);
   m_browser->setOpenLinks(false);
 
-  if (!source.isLocalFile()) {
-    QDesktopServices::openUrl(source);
+  if (!m_initialSource.isLocalFile()) {
+    QDesktopServices::openUrl(m_initialSource);
   } else {
-    m_browser->setSource(source);
+    m_browser->setSource(m_initialSource);
   }
 
   auto topLayout = new QHBoxLayout;

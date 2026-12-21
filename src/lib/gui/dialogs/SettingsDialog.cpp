@@ -55,6 +55,12 @@ SettingsDialog::SettingsDialog(QWidget *parent, const ServerConfig &serverConfig
   ui->comboLanguage->addItems(I18N::detectedLanguages());
   ui->comboLanguage->setCurrentText(I18N::toNativeName(I18N::currentLanguage()));
 
+  ui->comboCacheCleanup->setItemData(0, QStringLiteral("off"));
+  ui->comboCacheCleanup->setItemData(1, QStringLiteral("daily"));
+  ui->comboCacheCleanup->setItemData(2, QStringLiteral("weekly"));
+  ui->comboCacheCleanup->setItemData(3, QStringLiteral("monthly"));
+  connect(ui->comboCacheCleanup, &QComboBox::currentIndexChanged, this, &SettingsDialog::updateCacheCleanupHint);
+
   updateText();
 
   ui->btnClearAllSettings->setIcon(QIcon::fromTheme(QStringLiteral("edit-clear-all")));
@@ -161,6 +167,7 @@ void SettingsDialog::initConnections()
   connect(ui->rbAutoHide, &QRadioButton::toggled, this, &SettingsDialog::setButtonBoxEnabledButtons);
   connect(ui->cbPreventSleep, &QCheckBox::toggled, this, &SettingsDialog::setButtonBoxEnabledButtons);
   connect(ui->cbFileTransfer, &QCheckBox::toggled, this, &SettingsDialog::setButtonBoxEnabledButtons);
+  connect(ui->comboCacheCleanup, &QComboBox::currentIndexChanged, this, &SettingsDialog::setButtonBoxEnabledButtons);
   connect(ui->rbCloseToTray, &QRadioButton::toggled, this, &SettingsDialog::setButtonBoxEnabledButtons);
   connect(ui->cbElevateDaemon, &QCheckBox::toggled, this, &SettingsDialog::setButtonBoxEnabledButtons);
   connect(ui->cbAutoUpdate, &QCheckBox::toggled, this, &SettingsDialog::setButtonBoxEnabledButtons);
@@ -252,6 +259,7 @@ void SettingsDialog::resetAllSettings()
 void SettingsDialog::updateText()
 {
   updateFullControl();
+  updateCacheCleanupHint();
   const auto logLevels = LogLevel::logLevelNames().count();
   const QStringList toolTips = {tr("Required messages"),        tr("Non-fatal errors"), tr("General warnings"),
                                 tr("General events [Default]"), tr("Debug entries"),    tr("Verbose debug output")};
@@ -268,6 +276,30 @@ void SettingsDialog::updateText()
       ui->comboLogLevel->setItemData(i, toolTips.at(i), Qt::ToolTipRole);
     }
   }
+}
+
+void SettingsDialog::updateCacheCleanupHint()
+{
+  const auto period = ui->comboCacheCleanup->currentData().toString();
+  if (period == QStringLiteral("off")) {
+    ui->lblCacheCleanupHint->setText(tr("Automatic cleanup is off. You can still clear the cache manually."));
+    return;
+  }
+
+  QString retention;
+  if (period == QStringLiteral("daily"))
+    retention = tr("1 day");
+  else if (period == QStringLiteral("weekly"))
+    retention = tr("7 days");
+  else if (period == QStringLiteral("monthly"))
+    retention = tr("1 month");
+  else {
+    ui->lblCacheCleanupHint->clear();
+    return;
+  }
+  ui->lblCacheCleanupHint->setText(
+      tr("Keep files for %1. Skip active transfers and files on the clipboard.").arg(retention)
+  );
 }
 
 void SettingsDialog::accept()
@@ -292,6 +324,8 @@ void SettingsDialog::accept()
   const auto language = I18N::nativeTo639Name(ui->comboLanguage->currentText());
   Settings::setValue(Settings::Core::FileTransferCachePath, m_cachePath);
   Settings::setValue(Settings::Core::FileTransferCacheLimitGiB, m_cacheLimitGiB);
+  if (ui->comboCacheCleanup->currentIndex() >= 0)
+    Settings::setValue(Settings::Core::FileTransferCacheCleanup, ui->comboCacheCleanup->currentData());
   Settings::setValue(Settings::Core::Port, ui->sbPort->value());
   Settings::setValue(Settings::Core::Interface, ui->comboInterface->currentData());
   Settings::setValue(Settings::Log::Level, ui->comboLogLevel->currentData());
@@ -341,6 +375,9 @@ void SettingsDialog::loadFromConfig()
   ui->cbStartAtLogin->setVisible(deskflow::platform::isWindows());
   m_cachePath = Settings::value(Settings::Core::FileTransferCachePath).toString();
   m_cacheLimitGiB = Settings::value(Settings::Core::FileTransferCacheLimitGiB).toInt();
+  ui->comboCacheCleanup->setCurrentIndex(
+      ui->comboCacheCleanup->findData(Settings::value(Settings::Core::FileTransferCacheCleanup))
+  );
   ui->btnFileCache->setVisible(deskflow::platform::isWindows());
   const auto language = Settings::value(Settings::Core::Language).toString();
   ui->comboLanguage->setCurrentText(I18N::toNativeName(language.isEmpty() ? I18N::currentLanguage() : language));
@@ -476,6 +513,7 @@ void SettingsDialog::updateControls()
   const bool serviceChecked = ui->groupService->isChecked();
   const bool logToFile = ui->groupLogToFile->isChecked();
   ui->btnFileCache->setEnabled(writable);
+  ui->comboCacheCleanup->setEnabled(writable && deskflow::platform::isWindows());
 
   ui->sbPort->setEnabled(writable);
   ui->comboInterface->setEnabled(writable);
@@ -532,6 +570,8 @@ bool SettingsDialog::isModified() const
   bool modified =
       (m_cachePath != Settings::value(Settings::Core::FileTransferCachePath).toString()) ||
       (m_cacheLimitGiB != Settings::value(Settings::Core::FileTransferCacheLimitGiB).toInt()) ||
+      (ui->comboCacheCleanup->currentIndex() !=
+       ui->comboCacheCleanup->findData(Settings::value(Settings::Core::FileTransferCacheCleanup))) ||
       (ui->sbPort->value() != Settings::value(Settings::Core::Port).toInt()) ||
       (LogLevel::fromOption(ui->comboLogLevel->currentData().toString()) !=
        LogLevel::fromOption(Settings::logLevelText())) ||
@@ -575,6 +615,7 @@ bool SettingsDialog::isDefault() const
   return (
       (m_cachePath == Settings::defaultValue(Settings::Core::FileTransferCachePath).toString()) &&
       (m_cacheLimitGiB == Settings::defaultValue(Settings::Core::FileTransferCacheLimitGiB).toInt()) &&
+      (ui->comboCacheCleanup->currentData() == Settings::defaultValue(Settings::Core::FileTransferCacheCleanup)) &&
       (ui->sbPort->value() == Settings::defaultValue(Settings::Core::Port).toInt()) &&
       (ui->comboLogLevel->currentIndex() == logLevelIndex) &&
       (ui->groupLogToFile->isChecked() == Settings::defaultValue(Settings::Log::ToFile).toBool()) &&
@@ -607,6 +648,9 @@ void SettingsDialog::resetToDefault()
 {
   m_cachePath = Settings::defaultValue(Settings::Core::FileTransferCachePath).toString();
   m_cacheLimitGiB = Settings::defaultValue(Settings::Core::FileTransferCacheLimitGiB).toInt();
+  ui->comboCacheCleanup->setCurrentIndex(
+      ui->comboCacheCleanup->findData(Settings::defaultValue(Settings::Core::FileTransferCacheCleanup))
+  );
   ui->sbPort->setValue(Settings::defaultValue(Settings::Core::Port).toInt());
   ui->comboLogLevel->setCurrentIndex(
       static_cast<int>(LogLevel::fromOption(Settings::defaultValue(Settings::Log::Level).toString()))

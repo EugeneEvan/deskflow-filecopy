@@ -226,8 +226,11 @@ QVariant Settings::defaultValue(const QString &key)
   if (key == Core::Port)
     return 24800;
 
-  if (key == Core::FileTransferCachePath)
+  if (key == Core::FileTransferCachePath || key == Gui::FileTransferCacheLastCleanup)
     return QString();
+
+  if (key == Core::FileTransferCacheCleanup)
+    return QStringLiteral("daily");
 
   if (key == Core::FileTransferCacheLimitGiB)
     return deskflow::FileTransferCache::defaultLimitGiB;

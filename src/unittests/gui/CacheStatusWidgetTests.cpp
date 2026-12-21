@@ -7,6 +7,7 @@
 #include "common/Settings.h"
 #include "gui/widgets/CacheStatusWidget.h"
 
+#include <QDateTime>
 #include <QFile>
 #include <QLabel>
 #include <QLocale>
@@ -33,6 +34,53 @@ void CacheStatusWidgetTests::initTestCase()
   QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 #ifdef Q_OS_WIN
   QVERIFY(QFile::remove(seedPath));
+#endif
+}
+
+void CacheStatusWidgetTests::cleanupSchedule()
+{
+  using deskflow::gui::cacheCleanupCutoff;
+  const auto last = QDateTime::fromString("2028-01-31T12:30:00Z", Qt::ISODate);
+  QVERIFY(!cacheCleanupCutoff("off", last, last.addYears(1)).isValid());
+  QVERIFY(!cacheCleanupCutoff("unknown", last, last.addYears(1)).isValid());
+  QVERIFY(!cacheCleanupCutoff("daily", {}, last).isValid());
+  QVERIFY(!cacheCleanupCutoff("daily", last, last.addDays(1).addSecs(-1)).isValid());
+  QCOMPARE(cacheCleanupCutoff("daily", last, last.addDays(1)), last);
+  QVERIFY(!cacheCleanupCutoff("weekly", last, last.addDays(6)).isValid());
+  QCOMPARE(cacheCleanupCutoff("weekly", last, last.addDays(10)), last.addDays(3));
+  QVERIFY(!cacheCleanupCutoff("monthly", last, last.addDays(28)).isValid());
+  QCOMPARE(cacheCleanupCutoff("monthly", last, last.addDays(29)), last);
+  QVERIFY(!cacheCleanupCutoff("daily", last, last.addDays(-1)).isValid());
+}
+
+void CacheStatusWidgetTests::cleanupPreservesFreshFilesAndRetriesAfterBusyCache()
+{
+#ifdef Q_OS_WIN
+  using deskflow::FileTransferCache;
+  const auto path = m_temp.filePath("scheduled");
+  QVERIFY(QDir().mkpath(path));
+  const auto batch = FileTransferCache::createBatch(path);
+  const auto previous = QDateTime::currentDateTimeUtc().addDays(-3).toString(Qt::ISODateWithMs);
+  Settings::setValue(Settings::Core::FileTransferEnabled, true);
+  Settings::setValue(Settings::Core::FileTransferCachePath, path);
+  Settings::setValue(Settings::Core::FileTransferCacheCleanup, "daily");
+  Settings::setValue(Settings::Gui::FileTransferCacheLastCleanup, previous);
+  auto lock = FileTransferCache::lock(path);
+  deskflow::gui::CacheStatusWidget widget;
+  auto *summary = widget.findChild<QLabel *>("cacheSummary");
+  QVERIFY(summary);
+  QTRY_VERIFY(summary->text().contains(" used / "));
+  QCOMPARE(Settings::value(Settings::Gui::FileTransferCacheLastCleanup).toString(), previous);
+  lock.reset();
+  widget.refresh();
+  QTRY_VERIFY(Settings::value(Settings::Gui::FileTransferCacheLastCleanup).toString() != previous);
+  QVERIFY(QFileInfo::exists(batch));
+  const auto completed = Settings::value(Settings::Gui::FileTransferCacheLastCleanup);
+  widget.refresh();
+  QTRY_VERIFY(summary->text().contains(" used / "));
+  QCOMPARE(Settings::value(Settings::Gui::FileTransferCacheLastCleanup), completed);
+  Settings::setValue(Settings::Core::FileTransferCacheCleanup, "off");
+  Settings::setValue(Settings::Core::FileTransferEnabled, false);
 #endif
 }
 

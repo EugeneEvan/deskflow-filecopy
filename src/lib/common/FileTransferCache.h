@@ -5,6 +5,7 @@
  */
 #pragma once
 
+#include <QDateTime>
 #include <QLockFile>
 #include <QStringList>
 #include <functional>
@@ -43,6 +44,11 @@ public:
   static void removeBatch(const QString &root, const QString &batch, const Cancelled &cancelled = {});
   static Usage inspect(const QString &root, const Cancelled &cancelled = {});
   static Cleanup clean(const QString &root, const QStringList &protectedPaths = {}, const Cancelled &cancelled = {});
+  // Automatic cleanup only. Every entry in the batch must predate cutoff.
+  static Cleanup cleanBefore(
+      const QString &root, const QDateTime &cutoff, const QStringList &protectedPaths = {},
+      const Cancelled &cancelled = {}
+  );
   static void requireCapacity(quint64 used, quint64 incoming, quint64 limit, qint64 diskAvailable);
 };
 

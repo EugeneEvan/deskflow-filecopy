@@ -14,7 +14,23 @@
 #include "common/VersionInfo.h"
 
 #include <QClipboard>
+#include <QDir>
 #include <QEvent>
+#include <QFile>
+#include <QRegularExpression>
+
+namespace {
+QString productLabel()
+{
+  const auto product = QStringLiteral("Deskflow FileCopy");
+  QFile marker(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("deskflow-filecopy.package")));
+  if (!marker.open(QIODevice::ReadOnly) || marker.readLine(64).trimmed() != "Deskflow FileCopy")
+    return product;
+  const auto version = QString::fromUtf8(marker.readLine(64)).trimmed();
+  static const QRegularExpression packageVersion(QStringLiteral(R"(^\d+\.\d+\.\d+(?:[.-][A-Za-z0-9.-]+)?$)"));
+  return packageVersion.match(version).hasMatch() ? product + ' ' + version : product;
+}
+} // namespace
 
 AboutDialog::AboutDialog(QWidget *parent) : QDialog(parent), ui{std::make_unique<Ui::AboutDialog>()}
 {
@@ -32,7 +48,9 @@ AboutDialog::AboutDialog(QWidget *parent) : QDialog(parent), ui{std::make_unique
 
   ui->lblVersion->setText(kDisplayVersion);
   updateText();
-  ui->lblCopyright->setText(kCopyright);
+  ui->lblCopyright->setText(
+      QString::fromUtf8(kCopyright).replace(QStringLiteral("Copyright (C)"), QStringLiteral("©"))
+  );
 
   // Use non-breaking space in each awesome dev name so names are not split across lines.
   QStringList devsNbsp;
@@ -60,17 +78,20 @@ void AboutDialog::changeEvent(QEvent *event)
 void AboutDialog::updateText()
 {
   setWindowTitle(tr("About Deskflow FileCopy"));
-  ui->lblDescription->setText(
-      QStringLiteral("Deskflow FileCopy 0.4.0\n%1\n%2")
-          .arg(tr("Windows file copy, based on Deskflow"), tr("Independent derivative maintained by EugeneEvan"))
-  );
+  ui->lblDescription->setText(QStringLiteral("%1\n%2\n%3")
+                                  .arg(
+                                      productLabel(), tr("Windows file copy, based on Deskflow"),
+                                      tr("Independent derivative maintained by EugeneEvan")
+                                  ));
 }
 
 void AboutDialog::copyVersionText() const
 {
-  QString infoString =
-      QStringLiteral("Deskflow FileCopy 0.4.0\n%1: %2 (%3)\nQt: %4\n%5")
-          .arg(kAppName, kVersion, kVersionGitSha, qVersion(), tr("System: %1").arg(QSysInfo::prettyProductName()));
+  QString infoString = QStringLiteral("%1\n%2: %3 (%4)\nQt: %5\n%6")
+                           .arg(
+                               productLabel(), kAppName, kVersion, kVersionGitSha, qVersion(),
+                               tr("System: %1").arg(QSysInfo::prettyProductName())
+                           );
   if (Settings::isPortableMode()) {
     infoString.append(QStringLiteral("\n") + tr("Portable Mode"));
   }

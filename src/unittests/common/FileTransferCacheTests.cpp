@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
  */
 #include "common/FileTransferCache.h"
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
@@ -117,7 +118,96 @@ private Q_SLOTS:
     const auto batch = FileTransferCache::createBatch(root.path());
     QVERIFY(write(batch + "/files/receiving"));
     QVERIFY_EXCEPTION_THROWN(FileTransferCache::clean(root.path()), std::runtime_error);
+    QVERIFY_EXCEPTION_THROWN(
+        FileTransferCache::cleanBefore(root.path(), QDateTime::currentDateTimeUtc()), std::runtime_error
+    );
     QVERIFY(QFileInfo::exists(batch + "/files/receiving"));
+  }
+
+  void cleanupBeforeRemovesOnlyOldUnprotectedManagedBatches()
+  {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const auto old = FileTransferCache::createBatch(root.path());
+    const auto kept = FileTransferCache::createBatch(root.path());
+    const auto forged = FileTransferCache::createBatch(root.path());
+    QVERIFY(write(old + "/files/old.bin"));
+    QVERIFY(write(kept + "/files/clipboard.bin"));
+    QVERIFY(write(forged + "/.deskflow-filecopy-cache-v1", "not a marker"));
+    QVERIFY(write(root.filePath("unmanaged.txt")));
+    const auto created = QDateTime::currentDateTimeUtc();
+    QTRY_VERIFY(QDateTime::currentDateTimeUtc() > created);
+    const auto cutoff = QDateTime::currentDateTimeUtc();
+    const auto recent = FileTransferCache::createBatch(root.path());
+    QVERIFY(write(recent + "/files/new.bin"));
+    const auto result = FileTransferCache::cleanBefore(root.path(), cutoff, {kept + "/files/clipboard.bin"});
+    QCOMPARE(result.removedBatches, 1U);
+    QCOMPARE(result.protectedBatches, 1U);
+    QVERIFY(result.errors.isEmpty());
+    QVERIFY(!QFileInfo::exists(old));
+    QVERIFY(QFileInfo::exists(kept + "/files/clipboard.bin"));
+    QVERIFY(QFileInfo::exists(recent + "/files/new.bin"));
+    QVERIFY(QFileInfo::exists(forged));
+    QVERIFY(QFileInfo::exists(root.filePath("unmanaged.txt")));
+    QCOMPARE(FileTransferCache::clean(root.path(), {kept}).removedBatches, 1U);
+    QVERIFY(!QFileInfo::exists(recent));
+  }
+
+  void cleanupBeforePreservesBatchWithNewerOrEqualPayload()
+  {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const auto batch = FileTransferCache::createBatch(root.path());
+    QVERIFY(write(batch + "/files/other.bin"));
+    const auto file = batch + "/files/last.bin";
+    QVERIFY(write(file));
+    const auto created = QDateTime::currentDateTimeUtc();
+    QTRY_VERIFY(QDateTime::currentDateTimeUtc() > created);
+    QVERIFY(write(file, "modified"));
+    const auto boundary = QFileInfo(file).lastModified();
+    QVERIFY(boundary.isValid());
+    QCOMPARE(FileTransferCache::cleanBefore(root.path(), boundary).removedBatches, 0U);
+    QCOMPARE(FileTransferCache::cleanBefore(root.path(), boundary.addMSecs(-1)).removedBatches, 0U);
+    QVERIFY(QFileInfo::exists(batch + "/files/other.bin"));
+    QVERIFY(QFileInfo::exists(file));
+  }
+
+  void cleanupBeforePreservesUnrecognizedLayoutsAndNewMarkers()
+  {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const auto unexpected = FileTransferCache::createBatch(root.path());
+    QVERIFY(write(unexpected + "/personal.txt"));
+    const auto directoryMarker = FileTransferCache::createBatch(root.path());
+    const auto markerPath = QStringLiteral("/.deskflow-filecopy-cache-v1");
+    QVERIFY(QFile::remove(directoryMarker + markerPath));
+    QVERIFY(QDir().mkdir(directoryMarker + markerPath));
+    const auto newer = FileTransferCache::createBatch(root.path());
+    const auto created = QDateTime::currentDateTimeUtc();
+    QTRY_VERIFY(QDateTime::currentDateTimeUtc() > created);
+    const auto cutoff = QDateTime::currentDateTimeUtc();
+    QFile marker(newer + markerPath);
+    QVERIFY(marker.open(QIODevice::ReadWrite));
+    QVERIFY(marker.setFileTime(cutoff.addSecs(60), QFileDevice::FileModificationTime));
+    marker.close();
+    QCOMPARE(FileTransferCache::cleanBefore(root.path(), cutoff).removedBatches, 0U);
+    QVERIFY(QFileInfo::exists(unexpected + "/personal.txt"));
+    QVERIFY(QFileInfo(directoryMarker + markerPath).isDir());
+    QVERIFY(QFileInfo::exists(newer));
+  }
+
+  void cleanupBeforeRejectsBadDatesAndHonorsCancellation()
+  {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const auto batch = FileTransferCache::createBatch(root.path());
+    const auto now = QDateTime::currentDateTimeUtc();
+    QVERIFY_EXCEPTION_THROWN(FileTransferCache::cleanBefore(root.path(), {}), std::runtime_error);
+    QVERIFY_EXCEPTION_THROWN(FileTransferCache::cleanBefore(root.path(), now.addDays(1)), std::runtime_error);
+    QVERIFY_EXCEPTION_THROWN(
+        FileTransferCache::cleanBefore(root.path(), now, {}, [] { return true; }), std::runtime_error
+    );
+    QVERIFY(QFileInfo::exists(batch));
   }
 
   void clipboardAncestorsProtectBatchesWithNativeAndExtendedPaths()
@@ -229,6 +319,12 @@ private Q_SLOTS:
     QVERIFY(write(outside.filePath("keep.bin")));
     const auto link = batch + "/files/junction";
     QVERIFY2(junction(link, outside.path()), "NTFS junction creation failed");
+    const auto created = QDateTime::currentDateTimeUtc();
+    QTRY_VERIFY(QDateTime::currentDateTimeUtc() > created);
+    const auto timed = FileTransferCache::cleanBefore(root.path(), QDateTime::currentDateTimeUtc());
+    QCOMPARE(timed.removedBatches, 0U);
+    QCOMPARE(timed.errors.size(), 1);
+    QVERIFY(QFileInfo::exists(outside.filePath("keep.bin")));
     const auto result = FileTransferCache::clean(root.path());
     QCOMPARE(result.removedBatches, 0);
     QCOMPARE(result.errors.size(), 1);
@@ -247,15 +343,24 @@ private Q_SLOTS:
     QTemporaryDir root;
     const auto batch = FileTransferCache::createBatch(root.path());
     const auto file = batch + "/files/locked.bin";
+    const auto sibling = batch + "/files/another.bin";
+    QVERIFY(write(sibling));
     QVERIFY(write(file));
+    const auto created = QDateTime::currentDateTimeUtc();
+    QTRY_VERIFY(QDateTime::currentDateTimeUtc() > created);
     const auto native = QDir::toNativeSeparators(file);
     const auto handle = CreateFileW(
         reinterpret_cast<LPCWSTR>(native.utf16()), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
         FILE_ATTRIBUTE_NORMAL, nullptr
     );
     QVERIFY(handle != INVALID_HANDLE_VALUE);
+    const auto timed = FileTransferCache::cleanBefore(root.path(), QDateTime::currentDateTimeUtc());
+    const auto siblingPreserved = QFileInfo::exists(sibling);
     const auto result = FileTransferCache::clean(root.path());
     CloseHandle(handle);
+    QCOMPARE(timed.removedBatches, 0U);
+    QCOMPARE(timed.errors.size(), 1);
+    QVERIFY(siblingPreserved);
     QCOMPARE(result.removedBatches, 0);
     QCOMPARE(result.errors.size(), 1);
     QVERIFY(QFileInfo::exists(file));

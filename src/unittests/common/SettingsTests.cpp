@@ -116,11 +116,18 @@ void SettingsTests::checkCleanScreenName_LongName()
 
 void SettingsTests::checkClearState()
 {
+  const auto cleanupKey = Settings::Gui::FileTransferCacheLastCleanup;
+  const auto timestamp = QStringLiteral("2026-12-21T01:02:03Z");
+  QVERIFY(Settings::defaultValue(cleanupKey).toString().isEmpty());
+  Settings::setValue(cleanupKey, timestamp);
+  Settings::save(false);
+  QCOMPARE(QSettings(m_stateFile, QSettings::IniFormat).value(cleanupKey).toString(), timestamp);
   Settings::setValue(Settings::Gui::WindowGeometry, QRect(1, 2, 3, 4));
   QVERIFY(Settings::value(Settings::Gui::WindowGeometry).toRect().isValid());
 
   Settings::clearState();
 
+  QVERIFY(Settings::value(cleanupKey).toString().isEmpty());
   QVERIFY(!Settings::value(Settings::Gui::WindowGeometry).toRect().isValid());
 }
 

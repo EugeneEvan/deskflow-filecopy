@@ -11,6 +11,7 @@
 #include <QFileInfo>
 #include <QStandardPaths>
 #include <QUuid>
+#include <algorithm>
 #include <limits>
 #include <stdexcept>
 
@@ -35,15 +36,23 @@ void checkCancelled(const FileTransferCache::Cancelled &cancelled)
   require(!cancelled || !cancelled(), "file cache: operation cancelled");
 }
 
+#ifdef Q_OS_WIN
+QString nativePath(const QString &path)
+{
+  auto native = QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath());
+  if (!native.startsWith(QStringLiteral("\\\\?\\")))
+    native = native.startsWith(QStringLiteral("\\\\")) ? QStringLiteral("\\\\?\\UNC\\") + native.mid(2)
+                                                       : QStringLiteral("\\\\?\\") + native;
+  return native;
+}
+#endif
+
 bool linked(const QString &path)
 {
   if (QFileInfo(path).isSymLink())
     return true;
 #ifdef Q_OS_WIN
-  auto native = QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath());
-  if (!native.startsWith(QStringLiteral("\\\\?\\")))
-    native = native.startsWith(QStringLiteral("\\\\")) ? QStringLiteral("\\\\?\\UNC\\") + native.mid(2)
-                                                       : QStringLiteral("\\\\?\\") + native;
+  const auto native = nativePath(path);
   const auto attributes = GetFileAttributesW(reinterpret_cast<LPCWSTR>(native.utf16()));
   return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_REPARSE_POINT);
 #else
@@ -159,14 +168,21 @@ bool within(const QString &path, const QString &directory)
   return normalized.compare(parent, sensitivity) == 0 || normalized.startsWith(prefix, sensitivity);
 }
 
-// Keep the native clipboard open through cleanup. A concurrent clipboard
-// replacement cannot make a just-protected path become unprotected mid-delete.
+bool protectedBatch(const QString &batch, const QStringList &paths)
+{
+  return std::any_of(paths.cbegin(), paths.cend(), [&](const QString &file) {
+    return within(file, batch) || within(batch, file);
+  });
+}
+
+// Manual cleanup keeps the native clipboard open. Automatic cleanup only
+// takes a short snapshot after validating a candidate batch.
 struct ClipboardGuard
 {
   QStringList paths;
 #ifdef Q_OS_WIN
   bool opened = false;
-  ClipboardGuard()
+  explicit ClipboardGuard(bool strict = false)
   {
     opened = OpenClipboard(nullptr);
     require(opened, "file cache: clipboard is busy; try cleanup again");
@@ -176,6 +192,7 @@ struct ClipboardGuard
       const auto drop = static_cast<HDROP>(GetClipboardData(CF_HDROP));
       require(drop != nullptr, "file cache: cannot inspect current clipboard");
       const auto count = DragQueryFileW(drop, 0xffffffff, nullptr, 0);
+      require(!strict || count > 0, "file cache: invalid clipboard file list");
       require(count <= 10000, "file cache: clipboard has too many paths");
       quint64 characters = 0;
       for (UINT i = 0; i < count; ++i) {
@@ -189,7 +206,9 @@ struct ClipboardGuard
             DragQueryFileW(drop, i, value.data(), length + 1) == length,
             "file cache: clipboard path changed while inspecting"
         );
-        paths.append(QString::fromWCharArray(value.c_str()));
+        const auto path = QString::fromWCharArray(value.c_str());
+        require(!strict || QDir::isAbsolutePath(path), "file cache: invalid clipboard file path");
+        paths.append(path);
       }
     } catch (...) {
       CloseClipboard();
@@ -204,6 +223,83 @@ struct ClipboardGuard
   }
 #endif
 };
+
+bool oldEnough(const QFileInfo &info, const QDateTime &cutoff)
+{
+  const auto modified = info.lastModified();
+  const auto created = info.birthTime();
+  // A newly copied file can preserve its original modification date.
+  if (!modified.isValid() || modified.toMSecsSinceEpoch() <= 0 || modified >= cutoff)
+    return false;
+#ifdef Q_OS_WIN
+  if (!created.isValid() || created.toMSecsSinceEpoch() <= 0)
+    return false;
+#endif
+  return !created.isValid() || created < cutoff;
+}
+
+// Check the entire batch before touching even the first sibling of a locked file.
+bool canExpire(const QString &path, const QDateTime &cutoff)
+{
+  const QFileInfo info(path);
+  if (!oldEnough(info, cutoff))
+    return false;
+  require(info.isReadable() && info.isWritable(), "file cache: inaccessible cache entry");
+#ifdef Q_OS_WIN
+  const auto native = nativePath(path);
+  const auto handle = CreateFileW(
+      reinterpret_cast<LPCWSTR>(native.utf16()), GENERIC_READ | DELETE, 0, nullptr, OPEN_EXISTING,
+      FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr
+  );
+  require(handle != INVALID_HANDLE_VALUE, "file cache: inaccessible or busy cache entry");
+  BY_HANDLE_FILE_INFORMATION data{};
+  const bool valid = GetFileInformationByHandle(handle, &data);
+  CloseHandle(handle);
+  require(valid && !(data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT), "file cache: unsafe cache entry");
+#endif
+  return true;
+}
+
+bool canExpireBatch(
+    const QString &batch, const QStringList &children, const QDateTime &cutoff,
+    const FileTransferCache::Cancelled &cancelled
+)
+{
+  // A v1 batch has exactly one managed payload subtree. Unexpected items
+  // next to it may belong to the user, even when the marker itself is valid.
+  const auto marker = QDir(batch).filePath(markerName);
+  const auto payload = QDir(batch).filePath(QStringLiteral("files"));
+  if (!children.contains(marker) || !children.contains(payload) || !QFileInfo(payload).isDir())
+    return false;
+  const auto prefix = payload + '/';
+  for (const auto &child : children) {
+    checkCancelled(cancelled);
+    if (child != marker && child != payload && !child.startsWith(prefix))
+      return false;
+    if (!canExpire(child, cutoff))
+      return false;
+  }
+  return canExpire(batch, cutoff);
+}
+
+void removeEntries(const QString &batch, QStringList &children, const FileTransferCache::Cancelled &cancelled)
+{
+  // Validate every descendant before the first deletion. No recursive delete
+  // API is used, and the marker remains until all payload entries are removed.
+  const auto marker = QDir(batch).filePath(markerName);
+  children.removeAll(marker);
+  for (const auto &child : children) {
+    require(within(child, batch), "file cache: deletion escaped batch folder");
+    checkAncestors(child);
+    checkCancelled(cancelled);
+    const bool removed = QFileInfo(child).isDir() ? QDir().rmdir(child) : QFile::remove(child);
+    require(removed, "file cache: cannot remove a cached entry; close programs using these files");
+  }
+  checkAncestors(marker);
+  checkCancelled(cancelled);
+  require(QFile::remove(marker), "file cache: cannot remove batch marker");
+  require(QDir().rmdir(batch), "file cache: cannot remove batch folder");
+}
 } // namespace
 
 QString FileTransferCache::defaultRoot()
@@ -294,20 +390,7 @@ void FileTransferCache::removeBatch(const QString &root, const QString &batch, c
   Usage usage;
   QStringList children;
   walk(batch, usage, &children, cancelled);
-  // Validate every descendant before the first deletion. No recursive delete
-  // API is used, and the marker remains until all payload entries are removed.
-  const auto marker = QDir(batch).filePath(markerName);
-  children.removeAll(marker);
-  for (const auto &child : children) {
-    checkCancelled(cancelled);
-    require(within(child, batch), "file cache: deletion escaped batch folder");
-    checkAncestors(child);
-    const bool removed = QFileInfo(child).isDir() ? QDir().rmdir(child) : QFile::remove(child);
-    require(removed, "file cache: cannot remove a cached entry; close programs using these files");
-  }
-  checkAncestors(marker);
-  require(QFile::remove(marker), "file cache: cannot remove batch marker");
-  require(QDir().rmdir(batch), "file cache: cannot remove batch folder");
+  removeEntries(batch, children, cancelled);
 }
 
 FileTransferCache::Cleanup
@@ -330,10 +413,7 @@ FileTransferCache::clean(const QString &root, const QStringList &protectedPaths,
     const auto batch = child.absoluteFilePath();
     if (!isManaged(path, batch))
       continue;
-    bool protect = false;
-    for (const auto &file : protectedFiles)
-      protect |= within(file, batch) || within(batch, file);
-    if (protect) {
+    if (protectedBatch(batch, protectedFiles)) {
       ++result.protectedBatches;
       continue;
     }
@@ -342,6 +422,60 @@ FileTransferCache::clean(const QString &root, const QStringList &protectedPaths,
       ++result.removedBatches;
     } catch (const std::exception &error) {
       result.errors.append(child.fileName() + QStringLiteral(": ") + QString::fromUtf8(error.what()));
+    }
+  }
+  return result;
+}
+
+FileTransferCache::Cleanup FileTransferCache::cleanBefore(
+    const QString &root, const QDateTime &cutoff, const QStringList &protectedPaths, const Cancelled &cancelled
+)
+{
+  require(cutoff.isValid() && cutoff <= QDateTime::currentDateTimeUtc(), "file cache: invalid cleanup cutoff");
+  const auto path = validatedRoot(root);
+  Cleanup result;
+  if (!QFileInfo::exists(path))
+    return result;
+  const auto guard = lock(path);
+  QDirIterator batches(path, {QStringLiteral("batch-*")}, QDir::Dirs | QDir::NoDotAndDotDot);
+  quint32 scanned = 0;
+  while (batches.hasNext()) {
+    checkCancelled(cancelled);
+    require(++scanned <= 100000, "file cache: too many batch folders");
+    const auto entry = batches.nextFileInfo();
+    const auto batch = entry.absoluteFilePath();
+    try {
+      if (!oldEnough(entry, cutoff) || !isManaged(path, batch))
+        continue;
+      Usage usage;
+      QStringList children;
+      walk(batch, usage, &children, cancelled);
+      if (!canExpireBatch(batch, children, cutoff, cancelled) || !isManaged(path, batch))
+        continue;
+      auto files = protectedPaths;
+#ifdef Q_OS_WIN
+      const auto sequence = GetClipboardSequenceNumber();
+      require(sequence != 0, "file cache: cannot identify current clipboard");
+      {
+        ClipboardGuard clipboard(true);
+        files += clipboard.paths;
+      }
+      const auto interrupted = [&] {
+        checkCancelled(cancelled);
+        return GetClipboardSequenceNumber() != sequence;
+      };
+#else
+      const auto &interrupted = cancelled;
+#endif
+      if (protectedBatch(batch, files)) {
+        ++result.protectedBatches;
+        continue;
+      }
+      removeEntries(batch, children, interrupted);
+      ++result.removedBatches;
+    } catch (const std::exception &error) {
+      checkCancelled(cancelled);
+      result.errors.append(entry.fileName() + QStringLiteral(": ") + QString::fromUtf8(error.what()));
     }
   }
   return result;

@@ -61,6 +61,7 @@ public:
     inline static const auto FileTransferEnabled = QStringLiteral("core/fileTransferEnabled");
     inline static const auto FileTransferCachePath = QStringLiteral("core/fileTransferCachePath");
     inline static const auto FileTransferCacheLimitGiB = QStringLiteral("core/fileTransferCacheLimitGiB");
+    inline static const auto FileTransferCacheCleanup = QStringLiteral("core/fileTransferCacheCleanup");
     inline static const auto EnableEnterCommand = QStringLiteral("core/enableEnterCommand");
     inline static const auto ScreenEnterCommand = QStringLiteral("core/enterCommand");
     inline static const auto EnableExitCommand = QStringLiteral("core/enableExitCommand");
@@ -88,6 +89,7 @@ public:
     inline static const auto LogExpanded = QStringLiteral("gui/logExpanded");
     inline static const auto SymbolicTrayIcon = QStringLiteral("gui/symbolicTrayIcon");
     inline static const auto WindowGeometry = QStringLiteral("gui/windowGeometry");
+    inline static const auto FileTransferCacheLastCleanup = QStringLiteral("gui/fileTransferCacheLastCleanup");
     inline static const auto ShownFirstConnectedMessage = QStringLiteral("gui/shownFirstConnectedMessage");
     inline static const auto ShownServerFirstStartMessage = QStringLiteral("gui/shownServerFirstStartMessage");
     inline static const auto ShowVersionInTitle = QStringLiteral("gui/showVersionInTitle");
@@ -286,6 +288,7 @@ private:
     , Core::FileTransferEnabled
     , Core::FileTransferCachePath
     , Core::FileTransferCacheLimitGiB
+    , Core::FileTransferCacheCleanup
     , Daemon::ConfigFile
     , Daemon::Elevate
     , Daemon::LogFile
@@ -296,6 +299,7 @@ private:
     , Log::GuiDebug
     , Gui::Autohide
     , Gui::AutoStartCore
+    , Gui::FileTransferCacheLastCleanup
     , Gui::FullControlEnabled
     , Gui::AutoUpdateCheck
     , Gui::UpdateCheckUrl
@@ -376,6 +380,7 @@ private:
   // Settings saved in our State file
   inline static const QStringList m_stateKeys = {
       Gui::WindowGeometry
+    , Gui::FileTransferCacheLastCleanup
     , Client::XdpClipboardRetried
     , Client::XdpRestoreToken
     , Server::XdpClipboardRetried

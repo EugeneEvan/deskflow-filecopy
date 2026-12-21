@@ -51,6 +51,7 @@ private:
   void updateTlsControlsEnabled();
   void resetAllSettings();
   void updateText();
+  void updateCacheCleanupHint();
   void manageFileCache();
   void updateFullControl();
   void requestFullControl(deskflow::gui::FullControlManager::Action action);

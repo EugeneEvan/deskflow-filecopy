@@ -27,6 +27,10 @@ private Q_SLOTS:
   void saveLanguageAppliesTranslation();
   void cacheEditsAreStagedUntilSave_data();
   void cacheEditsAreStagedUntilSave();
+  void cacheCleanupSchedule();
+  void cacheCleanupTranslations();
+  void localizedHelpNavigation();
+  void localizedAboutUsesPackageVersion();
   void loginStartupOptionAppearsOnWindows();
   void loginStartupShortcutUsesIsolatedFolder();
   void loginStartupRejectsForeignShortcut();

@@ -9,7 +9,9 @@
 #include "common/PlatformInfo.h"
 #include "common/Settings.h"
 #include "gui/WindowsLoginStartup.h"
+#include "gui/dialogs/AboutDialog.h"
 #include "gui/dialogs/FileTransferCacheDialog.h"
+#include "gui/dialogs/HelpDialog.h"
 #include "gui/dialogs/SettingsDialog.h"
 
 #include <QCheckBox>
@@ -19,11 +21,14 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGroupBox>
+#include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QScopeGuard>
 #include <QSpinBox>
 #include <QTabWidget>
+#include <QTextBlock>
 #include <QTimer>
 
 deskflow::gui::WindowsLoginStartup SettingsDialogTests::isolatedStartup() const
@@ -81,6 +86,61 @@ void SettingsDialogTests::cleanupTestCase()
     qputenv("XDG_STATE_HOME", m_previousStateHome);
   QVERIFY(QFile::remove(m_seedFile));
   QDir().rmdir(QFileInfo(m_seedFile).absolutePath());
+}
+
+void SettingsDialogTests::localizedHelpNavigation()
+{
+  const auto home = QUrl::fromLocalFile(QFINDTESTDATA("../../../docs/HelpMain.md"));
+  QVERIFY(QFileInfo::exists(home.toLocalFile()));
+  HelpDialog english(nullptr, home);
+  QCOMPARE(english.findChild<QTextBrowser *>()->source(), home);
+  I18N::setLanguage(QStringLiteral("zh_CN"));
+  HelpDialog localized(nullptr, home);
+  auto *browser = localized.findChild<QTextBrowser *>();
+  QVERIFY(browser);
+  QVERIFY(localized.windowTitle().contains(QStringLiteral("帮助")));
+  QVERIFY(browser->toPlainText().contains(QStringLiteral("使用帮助")));
+  const auto start = browser->source();
+  QVERIFY(start.toLocalFile().endsWith("/zh_CN/HelpMain.md"));
+  QSet<QString> pages;
+  for (auto block = browser->document()->begin(); block.isValid(); block = block.next()) {
+    for (auto it = block.begin(); !it.atEnd(); ++it) {
+      const auto href = it.fragment().charFormat().anchorHref();
+      if (href.endsWith(".md") && QUrl(href).isRelative())
+        pages.insert(href);
+    }
+  }
+  QCOMPARE(pages.size(), 3);
+  for (const auto &page : pages) {
+    const auto target = start.resolved(QUrl(page));
+    browser->anchorClicked(target);
+    QCOMPARE(browser->source(), target);
+    QVERIFY(browser->toPlainText().contains(QStringLiteral("帮助首页")));
+    QVERIFY(!browser->toPlainText().contains(QChar::ReplacementCharacter));
+    browser->backward();
+    QCOMPARE(browser->source(), start);
+  }
+  const auto fallback = m_temp.filePath("HelpMain.md");
+  QVERIFY(QFile::copy(home.toLocalFile(), fallback));
+  HelpDialog missingTranslation(nullptr, QUrl::fromLocalFile(fallback));
+  QCOMPARE(missingTranslation.findChild<QTextBrowser *>()->source().toLocalFile(), fallback);
+}
+
+void SettingsDialogTests::localizedAboutUsesPackageVersion()
+{
+  I18N::setLanguage(QStringLiteral("zh_CN"));
+  QFile marker(QDir(QCoreApplication::applicationDirPath()).filePath("deskflow-filecopy.package"));
+  QVERIFY(marker.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+  const auto cleanup = qScopeGuard([&] { marker.remove(); });
+  const QByteArray contents("Deskflow FileCopy\r\n0.5.1-rc.1\r\n");
+  QCOMPARE(marker.write(contents), contents.size());
+  marker.close();
+  AboutDialog about;
+  QVERIFY(about.windowTitle().startsWith(QStringLiteral("关于")));
+  const auto description = about.findChild<QLabel *>("lblDescription");
+  QVERIFY(description);
+  QVERIFY(description->text().startsWith(QStringLiteral("Deskflow FileCopy 0.5.1-rc.1\n")));
+  QVERIFY(description->text().contains(QStringLiteral("文件复制")));
 }
 
 void SettingsDialogTests::transferShortcutSelectsSupportedPage()
@@ -280,6 +340,80 @@ void SettingsDialogTests::saveLanguageAppliesTranslation()
   QCOMPARE(I18N::currentLanguage(), QStringLiteral("zh_CN"));
   QTRY_VERIFY(dialog.windowTitle() != QStringLiteral("Preferences"));
   QCOMPARE(dialog.windowTitle(), QCoreApplication::translate("SettingsDialog", "Preferences"));
+}
+
+void SettingsDialogTests::cacheCleanupSchedule()
+{
+  if (!deskflow::platform::isWindows())
+    QSKIP("The file cache settings page is only available on Windows.");
+  const auto key = Settings::Core::FileTransferCacheCleanup;
+  QVERIFY(Settings::validKeys().contains(key));
+  QCOMPARE(Settings::defaultValue(key).toString(), QStringLiteral("daily"));
+  Settings::setValue(key, QStringLiteral("weekly"));
+  const ServerConfig config;
+  SettingsDialog dialog(nullptr, config, isolatedStartup());
+  auto *schedule = dialog.findChild<QComboBox *>(QStringLiteral("comboCacheCleanup"));
+  auto *buttons = dialog.findChild<QDialogButtonBox *>();
+  QVERIFY(schedule && buttons);
+  QCOMPARE(schedule->currentData().toString(), QStringLiteral("weekly"));
+  schedule->setCurrentIndex(schedule->findData(QStringLiteral("monthly")));
+  QCOMPARE(Settings::value(key).toString(), QStringLiteral("weekly"));
+  QVERIFY(buttons->button(QDialogButtonBox::Save)->isEnabled());
+  buttons->button(QDialogButtonBox::Reset)->click();
+  QCOMPARE(schedule->currentData().toString(), QStringLiteral("weekly"));
+  buttons->button(QDialogButtonBox::RestoreDefaults)->click();
+  QCOMPARE(schedule->currentData().toString(), QStringLiteral("daily"));
+  buttons->button(QDialogButtonBox::Cancel)->click();
+  QCOMPARE(Settings::value(key).toString(), QStringLiteral("weekly"));
+
+  for (const auto &choice :
+       {QStringLiteral("off"), QStringLiteral("daily"), QStringLiteral("weekly"), QStringLiteral("monthly")}) {
+    SettingsDialog edit(nullptr, config, isolatedStartup());
+    auto *combo = edit.findChild<QComboBox *>(QStringLiteral("comboCacheCleanup"));
+    auto *box = edit.findChild<QDialogButtonBox *>();
+    QVERIFY(combo && box);
+    QCOMPARE(combo->currentData().toString(), Settings::value(key).toString());
+    combo->setCurrentIndex(combo->findData(choice));
+    box->button(QDialogButtonBox::Save)->click();
+    QCOMPARE(edit.result(), QDialog::Accepted);
+    QCOMPARE(Settings::value(key).toString(), choice);
+  }
+
+  // A portable installation stores state alongside ordinary preferences.
+  const auto timestamp = QStringLiteral("2026-12-21T01:02:03Z");
+  Settings::setValue(Settings::Gui::FileTransferCacheLastCleanup, timestamp);
+  Settings::save(false);
+  const auto originalSettings = Settings::settingsFile();
+  Settings::setSettingsFile(m_temp.filePath(QStringLiteral("alternate.conf")));
+  Settings::setSettingsFile(originalSettings);
+  QCOMPARE(Settings::value(key).toString(), QStringLiteral("monthly"));
+  QCOMPARE(Settings::value(Settings::Gui::FileTransferCacheLastCleanup).toString(), timestamp);
+}
+
+void SettingsDialogTests::cacheCleanupTranslations()
+{
+  if (!deskflow::platform::isWindows())
+    QSKIP("The file cache settings page is only available on Windows.");
+  const ServerConfig config;
+  SettingsDialog dialog(nullptr, config, isolatedStartup());
+  auto *schedule = dialog.findChild<QComboBox *>(QStringLiteral("comboCacheCleanup"));
+  auto *hint = dialog.findChild<QLabel *>(QStringLiteral("lblCacheCleanupHint"));
+  QVERIFY(schedule && hint);
+  QCOMPARE(schedule->count(), 4);
+  QCOMPARE(schedule->currentText(), QStringLiteral("Daily"));
+  schedule->setCurrentIndex(schedule->findData(QStringLiteral("weekly")));
+  I18N::setLanguage(QStringLiteral("zh_CN"));
+  QTRY_COMPARE(schedule->currentText(), QStringLiteral("每周"));
+  QCOMPARE(schedule->currentData().toString(), QStringLiteral("weekly"));
+  QVERIFY(hint->text().contains(QStringLiteral("7 天")));
+  QVERIFY(hint->text().contains(QStringLiteral("剪贴板")));
+  schedule->setCurrentText(QStringLiteral("每月"));
+  QVERIFY(hint->text().contains(QStringLiteral("1 个月")));
+  schedule->setCurrentText(QStringLiteral("每天"));
+  QVERIFY(hint->text().contains(QStringLiteral("1 天")));
+  schedule->setCurrentText(QStringLiteral("关闭"));
+  QCOMPARE(schedule->currentData().toString(), QStringLiteral("off"));
+  QVERIFY(hint->text().contains(QStringLiteral("手动")));
 }
 
 void SettingsDialogTests::cacheEditsAreStagedUntilSave_data()

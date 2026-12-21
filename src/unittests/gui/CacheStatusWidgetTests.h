@@ -12,6 +12,8 @@ class CacheStatusWidgetTests : public QObject
   Q_OBJECT
 private Q_SLOTS:
   void initTestCase();
+  void cleanupSchedule();
+  void cleanupPreservesFreshFilesAndRetriesAfterBusyCache();
   void folderChangeDiscardsStaleScan();
   void invalidFolderShowsError();
   void unavailableDefaultFolderShowsError();

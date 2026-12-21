@@ -1751,6 +1751,46 @@ Enabling this setting will disable the server config GUI.</source>
         <translation>接收缓存</translation>
     </message>
     <message>
+        <source>Automatic cache cleanup</source>
+        <translation>自动清理缓存</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <source>Daily</source>
+        <translation>每天</translation>
+    </message>
+    <message>
+        <source>Weekly</source>
+        <translation>每周</translation>
+    </message>
+    <message>
+        <source>Monthly</source>
+        <translation>每月</translation>
+    </message>
+    <message>
+        <source>1 day</source>
+        <translation>1 天</translation>
+    </message>
+    <message>
+        <source>7 days</source>
+        <translation>7 天</translation>
+    </message>
+    <message>
+        <source>1 month</source>
+        <translation>1 个月</translation>
+    </message>
+    <message>
+        <source>Keep files for %1. Skip active transfers and files on the clipboard.</source>
+        <translation>保留最近 %1的缓存，跳过正在传输或被剪贴板引用的文件。</translation>
+    </message>
+    <message>
+        <source>Automatic cleanup is off. You can still clear the cache manually.</source>
+        <translation>已关闭自动清理，可随时手动清理缓存。</translation>
+    </message>
+    <message>
         <source>Received files are saved in a local cache before you paste them. Choose a folder and storage limit, or review and clear completed transfers.</source>
         <translation>收到的文件会先保存到本地缓存，再由你粘贴到目标位置。可选择缓存文件夹、设置容量上限，并查看或清理已完成的接收文件。</translation>
     </message>
