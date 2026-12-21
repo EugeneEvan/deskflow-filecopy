@@ -12,6 +12,7 @@ class FileTransferIndicatorTests : public QObject
   Q_OBJECT
 private Q_SLOTS:
   void trayClicksRestoreWindow();
+  void hiddenNativeWindowRestoresOnFirstClick();
   void preparingAndVerifyingDoNotClaimPercentage();
   void transferUsesRealProgressAndClampsBeforeSuccess();
   void onlyActiveStatesAnimate();

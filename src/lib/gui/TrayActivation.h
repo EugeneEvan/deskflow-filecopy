@@ -5,9 +5,15 @@
 
 #pragma once
 
+#include <QGuiApplication>
 #include <QSystemTrayIcon>
+#include <QWidget>
 
 #include "common/PlatformInfo.h"
+
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 
 namespace deskflow::gui {
 
@@ -27,6 +33,22 @@ inline TrayAction trayAction(QSystemTrayIcon::ActivationReason reason, bool visi
   if (reason != QSystemTrayIcon::Trigger)
     return TrayAction::Ignore;
   return visible && !failed ? TrayAction::Hide : TrayAction::Show;
+}
+
+inline void showAndActivateWindow(QWidget &window)
+{
+  window.showNormal();
+#ifdef Q_OS_WIN
+  // A launcher using SW_HIDE can override the first native ShowWindow.
+  // Qt still considers the widget visible and may skip later show requests.
+  if (QGuiApplication::platformName() == "windows") {
+    const auto handle = reinterpret_cast<HWND>(window.winId());
+    if (!IsWindowVisible(handle) || IsIconic(handle))
+      ShowWindow(handle, SW_RESTORE);
+  }
+#endif
+  window.raise();
+  window.activateWindow();
 }
 
 } // namespace deskflow::gui

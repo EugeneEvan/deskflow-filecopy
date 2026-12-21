@@ -49,7 +49,7 @@ void FileTransferIndicatorTests::trayClicksRestoreWindow()
   QWidget window;
   for (const auto reason : {Tray::DoubleClick, Tray::Trigger, Tray::DoubleClick, Tray::Trigger}) {
     QCOMPARE(trayAction(reason, window.isVisible(), false), TrayAction::Show);
-    window.showNormal();
+    deskflow::gui::showAndActivateWindow(window);
     QVERIFY(window.isVisible());
     QVERIFY(!window.isMinimized());
   }
@@ -57,9 +57,36 @@ void FileTransferIndicatorTests::trayClicksRestoreWindow()
   QVERIFY(window.isMinimized());
   QCOMPARE(trayAction(Tray::Trigger, window.isVisible(), false), TrayAction::Show);
   QCOMPARE(trayAction(Tray::DoubleClick, window.isVisible(), true), TrayAction::Show);
+  deskflow::gui::showAndActivateWindow(window);
+  QVERIFY(!window.isMinimized());
 #else
   QCOMPARE(trayAction(Tray::Trigger, true, false), TrayAction::Hide);
   QCOMPARE(trayAction(Tray::DoubleClick, false, false), TrayAction::Ignore);
+#endif
+}
+
+void FileTransferIndicatorTests::hiddenNativeWindowRestoresOnFirstClick()
+{
+#ifdef Q_OS_WIN
+  if (QGuiApplication::platformName() != "windows")
+    QSKIP("Native Windows desktop required");
+  QWidget window;
+  window.resize(64, 64);
+  window.setWindowTitle(QStringLiteral("Deskflow test"));
+  const auto handle = reinterpret_cast<HWND>(window.winId());
+  deskflow::gui::showAndActivateWindow(window);
+  QVERIFY(window.isVisible());
+  QVERIFY(IsWindowVisible(handle));
+  ShowWindow(handle, SW_HIDE);
+  QVERIFY(!IsWindowVisible(handle));
+  deskflow::gui::showAndActivateWindow(window);
+  QVERIFY(IsWindowVisible(handle));
+  ShowWindow(handle, SW_MINIMIZE);
+  deskflow::gui::showAndActivateWindow(window);
+  QVERIFY(IsWindowVisible(handle));
+  QVERIFY(!IsIconic(handle));
+#else
+  QSKIP("Native Windows desktop required");
 #endif
 }
 

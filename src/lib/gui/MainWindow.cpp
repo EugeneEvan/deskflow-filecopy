@@ -1591,9 +1591,7 @@ void MainWindow::showAndActivate()
 #ifdef Q_OS_MACOS
   forceAppActive();
 #endif
-  showNormal();
-  raise();
-  activateWindow();
+  showAndActivateWindow(*this);
   m_actionRestore->setVisible(false);
   m_actionMinimize->setVisible(true);
   if (!wasVisible)
