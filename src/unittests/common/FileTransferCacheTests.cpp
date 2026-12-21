@@ -128,6 +128,23 @@ private Q_SLOTS:
     QVERIFY(!QFileInfo::exists(fresh));
   }
 
+  void cleanupRetriesOnlyAnEmptyMarkedRemainder()
+  {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const auto empty = FileTransferCache::createBatch(root.path());
+    const auto unexpected = FileTransferCache::createBatch(root.path());
+    QVERIFY(QDir().rmdir(empty + "/files"));
+    QVERIFY(QDir().rmdir(unexpected + "/files"));
+    QVERIFY(write(unexpected + "/personal.txt"));
+    const auto cutoff = QDateTime::currentDateTimeUtc().addDays(-1);
+    QCOMPARE(FileTransferCache::cleanBefore(root.path(), cutoff).removedBatches, 0U);
+    QCOMPARE(FileTransferCache::clean(root.path(), {empty}).protectedBatches, 1U);
+    QCOMPARE(FileTransferCache::clean(root.path()).removedBatches, 1U);
+    QVERIFY(!QFileInfo::exists(empty));
+    QVERIFY(QFileInfo::exists(unexpected + "/personal.txt"));
+  }
+
   void activeRootCannotBeCleaned()
   {
     QTemporaryDir root;

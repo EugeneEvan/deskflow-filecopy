@@ -265,6 +265,10 @@ bool canRemoveBatch(
   // next to it may belong to the user, even when the marker itself is valid.
   const auto marker = QDir(batch).filePath(markerName);
   const auto payload = QDir(batch).filePath(QStringLiteral("files"));
+  // Cancellation may remove the payload but leave its valid marker locked.
+  // Retry only that exact remainder, still applying age and file access checks.
+  if (children.size() == 1 && children.front() == marker)
+    return canRemove(marker, cutoff) && canRemove(batch, cutoff);
   if (!children.contains(marker) || !children.contains(payload) || !QFileInfo(payload).isDir())
     return false;
   const auto prefix = payload + '/';
