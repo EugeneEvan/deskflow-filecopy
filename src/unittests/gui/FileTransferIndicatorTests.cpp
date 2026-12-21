@@ -44,22 +44,31 @@ void FileTransferIndicatorTests::trayClicksRestoreWindow()
     QCOMPARE(trayAction(reason, true, true), TrayAction::Ignore);
     QCOMPARE(trayAction(reason, false, false), TrayAction::Ignore);
   }
-  QCOMPARE(trayAction(Tray::Trigger, true, true), TrayAction::Show);
 #ifdef Q_OS_WIN
-  QWidget window;
-  for (const auto reason : {Tray::DoubleClick, Tray::Trigger, Tray::DoubleClick, Tray::Trigger}) {
-    QCOMPARE(trayAction(reason, window.isVisible(), false), TrayAction::Show);
-    deskflow::gui::showAndActivateWindow(window);
-    QVERIFY(window.isVisible());
-    QVERIFY(!window.isMinimized());
+  for (const bool visible : {false, true}) {
+    for (const bool failed : {false, true}) {
+      QCOMPARE(trayAction(Tray::Trigger, visible, failed), TrayAction::Ignore);
+      QCOMPARE(trayAction(Tray::DoubleClick, visible, failed), TrayAction::Show);
+    }
   }
+  QWidget window;
+  auto click = [&](Tray::ActivationReason reason) {
+    if (trayAction(reason, window.isVisible(), false) == TrayAction::Show)
+      deskflow::gui::showAndActivateWindow(window);
+  };
+  click(Tray::Trigger);
+  QVERIFY(!window.isVisible());
+  click(Tray::DoubleClick);
+  click(Tray::Trigger);
+  QVERIFY(window.isVisible());
+  QVERIFY(!window.isMinimized());
   window.showMinimized();
+  click(Tray::Trigger);
   QVERIFY(window.isMinimized());
-  QCOMPARE(trayAction(Tray::Trigger, window.isVisible(), false), TrayAction::Show);
-  QCOMPARE(trayAction(Tray::DoubleClick, window.isVisible(), true), TrayAction::Show);
-  deskflow::gui::showAndActivateWindow(window);
+  click(Tray::DoubleClick);
   QVERIFY(!window.isMinimized());
 #else
+  QCOMPARE(trayAction(Tray::Trigger, true, true), TrayAction::Show);
   QCOMPARE(trayAction(Tray::Trigger, true, false), TrayAction::Hide);
   QCOMPARE(trayAction(Tray::DoubleClick, false, false), TrayAction::Ignore);
 #endif

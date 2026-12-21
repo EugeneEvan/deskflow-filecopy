@@ -26,10 +26,10 @@ enum class TrayAction
 
 inline TrayAction trayAction(QSystemTrayIcon::ActivationReason reason, bool visible, bool failed)
 {
-  // One Windows double-click may also emit Trigger. Both events must bring
-  // the window forward, even if it is minimized or behind another window.
-  if (deskflow::platform::isWindows() && (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick))
-    return TrayAction::Show;
+  // Windows can emit Trigger as part of a double-click. Ignore it even
+  // when a transfer failed so a single click never acknowledges the error.
+  if (deskflow::platform::isWindows())
+    return reason == QSystemTrayIcon::DoubleClick ? TrayAction::Show : TrayAction::Ignore;
   if (reason != QSystemTrayIcon::Trigger)
     return TrayAction::Ignore;
   return visible && !failed ? TrayAction::Hide : TrayAction::Show;
