@@ -10,7 +10,6 @@
 #include "deskflow/ClipboardChunk.h"
 #include "deskflow/FileTransferProtocol.h"
 #include "deskflow/ProtocolUtil.h"
-#include "deskflow/StreamChunker.h"
 #include "io/IStream.h"
 #include "server/Server.h"
 
@@ -20,7 +19,8 @@
 
 ClientProxy1_6::ClientProxy1_6(const std::string &name, deskflow::IStream *stream, Server *server, IEventQueue *events)
     : ClientProxy1_5(name, stream, server, events),
-      m_events(events)
+      m_events(events),
+      m_imageSend(events, this, stream)
 {
   m_events->addHandler(EventTypes::ClipboardSending, this, [this](const auto &e) {
     m_imageSend.send(getStream(), static_cast<ClipboardChunk *>(e.getDataObject()));
@@ -41,20 +41,16 @@ void ClientProxy1_6::setClipboard(ClipboardID id, const IClipboard *clipboard)
 {
   // ignore if this clipboard is already clean
   if (m_clipboard[id].m_dirty) {
-    const auto generation = m_imageSend.begin(id);
     // this clipboard is now clean
     m_clipboard[id].m_dirty = false;
     Clipboard::copy(&m_clipboard[id].m_clipboard, clipboard);
 
     if (deskflow::filetransfer::containsFiles(&m_clipboard[id].m_clipboard)) {
+      m_imageSend.cancel(id);
       return;
     }
-    std::string data = m_clipboard[id].m_clipboard.marshall(false);
-
-    size_t size = data.size();
     LOG_DEBUG("sending clipboard %d to \"%s\"", id, getName().c_str());
-
-    StreamChunker::sendClipboard(data, size, id, 0, m_events, this, generation);
+    m_imageSend.queueClipboard(m_clipboard[id].m_clipboard.marshall(false), id, 0);
   }
 }
 

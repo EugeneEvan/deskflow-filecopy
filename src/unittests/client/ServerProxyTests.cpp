@@ -40,7 +40,9 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -145,6 +147,28 @@ private:
   std::deque<std::string> m_chunks;
   bool m_inputShutdown = false;
   std::string m_output;
+};
+
+class BufferedStream : public FakeStream
+{
+public:
+  void write(const void *data, uint32_t size) override
+  {
+    FakeStream::write(data, size);
+    state = OutputState::Pending;
+  }
+
+  OutputState outputState() const override
+  {
+    return state;
+  }
+
+  void flush() override
+  {
+    QFAIL("Clipboard must not block on flush()");
+  }
+
+  OutputState state = OutputState::Flushed;
 };
 
 class RecordingEventQueue : public IEventQueue
@@ -1283,6 +1307,131 @@ void ServerProxyTests::newCopyDiscardsQueuedImages()
   if (!replacementImage)
     QVERIFY(output.find("DCLP") == std::string::npos);
 }
+void ServerProxyTests::largeClipboardYieldsToControlTraffic_data()
+{
+  QTest::addColumn<bool>("serverSide");
+  QTest::newRow("client-to-server") << false;
+  QTest::newRow("server-to-client") << true;
+}
+
+void ServerProxyTests::largeClipboardYieldsToControlTraffic()
+{
+  QFETCH(bool, serverSide);
+  RecordingEventQueue events;
+  BufferedStream local;
+  auto *stream = serverSide ? new BufferedStream : &local;
+  std::unique_ptr<ClientProxy1_6> server;
+  std::unique_ptr<TestServerProxy> client;
+  if (serverSide)
+    server = std::make_unique<ClientProxy1_6>("peer", stream, reinterpret_cast<Server *>(0x1), &events);
+  else
+    client = std::make_unique<TestServerProxy>(undereferenceableClient(), stream, &events);
+  stream->takeOutput();
+  stream->state = deskflow::IStream::OutputState::Flushed;
+  Clipboard image;
+  constexpr size_t chunk = 512 * 1024;
+  setImage(image, std::string(5 * chunk + 17, 'x'));
+  const auto payload = image.marshall(false);
+  Clipboard selection;
+  setImage(selection, "second-clipboard");
+  auto send = [&](ClipboardID id, const Clipboard &source) {
+    if (serverSide) {
+      server->setClipboardDirty(id, true);
+      server->setClipboard(id, &source);
+    } else {
+      client->onClipboardChanged(id, &source);
+    }
+  };
+  send(kClipboardClipboard, image);
+  send(kClipboardSelection, selection);
+  // The receiver has one assembly state for both IDs. A second DataStart
+  // cannot overtake this image. At most one payload is posted per batch.
+  QVERIFY(queuedClipboardChunks(events) <= 3);
+  std::string wire;
+  for (int pass = 0; pass < 7; ++pass) {
+    QVERIFY(queuedClipboardChunks(events) > 0);
+    QVERIFY(queuedClipboardChunks(events) <= 3);
+    events.dispatchPosted();
+    const auto batch = stream->takeOutput();
+    QVERIFY(!batch.empty());
+    QVERIFY(batch.size() <= chunk + 64);
+    wire += batch;
+    // A stale flush while bytes remain buffered must not queue another batch.
+    const Event drained(EventTypes::StreamOutputFlushed, stream->getEventTarget());
+    QVERIFY(events.dispatchEvent(drained));
+    QCOMPARE(queuedClipboardChunks(events), size_t(0));
+    if (pass == 0) {
+      ProtocolUtil::writef(stream, kMsgCKeepAlive);
+      QCOMPARE(stream->takeOutput(), std::string("CALV"));
+    }
+    stream->state = deskflow::IStream::OutputState::Flushed;
+    QVERIFY(events.dispatchEvent(drained));
+    const auto queued = queuedClipboardChunks(events);
+    QVERIFY(events.dispatchEvent(drained));
+    QCOMPARE(queuedClipboardChunks(events), queued);
+  }
+  QCOMPARE(queuedClipboardChunks(events), size_t(0));
+  FakeStream expected;
+  auto encode = [&](ClipboardID id, const std::string &bytes) {
+    auto size = std::to_string(bytes.size());
+    ProtocolUtil::writef(&expected, kMsgDClipboard, id, 0, ChunkType::DataStart, &size);
+    for (size_t offset = 0; offset < bytes.size(); offset += chunk) {
+      auto data = bytes.substr(offset, chunk);
+      ProtocolUtil::writef(&expected, kMsgDClipboard, id, 0, ChunkType::DataChunk, &data);
+    }
+    std::string end;
+    ProtocolUtil::writef(&expected, kMsgDClipboard, id, 0, ChunkType::DataEnd, &end);
+  };
+  encode(kClipboardClipboard, payload);
+  encode(kClipboardSelection, selection.marshall(false));
+  QVERIFY(wire == expected.takeOutput());
+}
+
+void ServerProxyTests::cancelledClipboardCannotResumeAfterDrain()
+{
+  RecordingEventQueue events;
+  BufferedStream stream;
+  TestServerProxy proxy(undereferenceableClient(), &stream, &events);
+  Clipboard image;
+  setImage(image, std::string(3 * 512 * 1024, 'x'));
+  proxy.onClipboardChanged(kClipboardClipboard, &image);
+  events.dispatchPosted();
+  QVERIFY(stream.takeOutput().size() < 1024 * 1024);
+  proxy.onGrabClipboard(kClipboardClipboard);
+  setImage(image, "latest-image");
+  proxy.onClipboardChanged(kClipboardClipboard, &image);
+  stream.takeOutput();
+  stream.state = deskflow::IStream::OutputState::Flushed;
+  QVERIFY(events.dispatchEvent(Event(EventTypes::StreamOutputFlushed, stream.getEventTarget())));
+  events.dispatchPosted();
+  const auto output = stream.takeOutput();
+  QVERIFY(output.find("latest-image") != std::string::npos);
+  QVERIFY(output.size() < 1024);
+  stream.state = deskflow::IStream::OutputState::Flushed;
+  QVERIFY(events.dispatchEvent(Event(EventTypes::StreamOutputFlushed, stream.getEventTarget())));
+  QCOMPARE(queuedClipboardChunks(events), size_t(0));
+}
+
+void ServerProxyTests::reconnectedProxyDiscardsOldQueuedImage()
+{
+  RecordingEventQueue events;
+  FakeStream stream;
+  // Force the allocator-reuse case: queued events still target this address.
+  std::optional<TestServerProxy> proxy;
+  Clipboard image;
+  setImage(image, "obsolete-image");
+  proxy.emplace(undereferenceableClient(), &stream, &events);
+  proxy->onClipboardChanged(kClipboardClipboard, &image);
+  proxy.reset();
+  proxy.emplace(undereferenceableClient(), &stream, &events);
+  setImage(image, "fresh-image");
+  proxy->onClipboardChanged(kClipboardClipboard, &image);
+  events.dispatchPosted();
+  const auto output = stream.takeOutput();
+  QVERIFY(output.find("obsolete-image") == std::string::npos);
+  QVERIFY(output.find("fresh-image") != std::string::npos);
+}
+
 void ServerProxyTests::remoteGrabRespectsClipboardSequence_data()
 {
   QTest::addColumn<bool>("stale");
@@ -1344,7 +1493,13 @@ void ServerProxyTests::remoteFileBeginSurvivesQueuedOwnership()
   QList<QByteArray> frames;
   deskflow::FileTransferSession sender({[&](const QByteArray &frame) { frames.append(frame); }}, source.path());
   sender.startSend({original.fileName()});
-  QTRY_VERIFY_WITH_TIMEOUT(([&] { sender.pump(); return !frames.isEmpty(); })(), 3000);
+  QTRY_VERIFY_WITH_TIMEOUT(
+      ([&] {
+        sender.pump();
+        return !frames.isEmpty();
+      })(),
+      3000
+  );
   Settings::setValue(Settings::Core::FileTransferEnabled, true);
   Settings::setValue(Settings::Security::TlsEnabled, true);
   Settings::setValue(Settings::Server::EnableClipboard, true);

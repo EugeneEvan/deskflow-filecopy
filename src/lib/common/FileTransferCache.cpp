@@ -65,20 +65,20 @@ void checkAncestors(QString path)
 bool isManaged(const QString &root, const QString &batch)
 {
   const QFileInfo info(batch);
-  if (!info.isDir() || linked(batch) || info.dir().absolutePath() != root)
-    return false;
   const auto name = info.fileName();
-  if (!name.startsWith(QStringLiteral("batch-")))
+  if (!name.startsWith(QStringLiteral("batch-")) || !info.isDir() || linked(batch) || info.dir().absolutePath() != root)
     return false;
   const QUuid id(name.mid(6));
   if (id.isNull() || id.toString(QUuid::WithoutBraces) != name.mid(6))
     return false;
   const auto markerPath = QDir(batch).filePath(markerName);
-  if (linked(markerPath))
+  if (linked(markerPath) || !QFileInfo(markerPath).isFile())
     return false;
   QFile marker(markerPath);
-  return marker.open(QIODevice::ReadOnly) && marker.size() <= 100 &&
-         marker.readAll() == QByteArray("Deskflow FileCopy cache v1\n") + name.toUtf8() + '\n';
+  require(marker.open(QIODevice::ReadOnly), "file cache: cannot read batch marker");
+  const auto contents = marker.read(FileTransferCache::batchMarkerBytes + 1);
+  require(marker.error() == QFileDevice::NoError, "file cache: cannot read batch marker");
+  return contents == QByteArray("Deskflow FileCopy cache v1\n") + name.toUtf8() + '\n';
 }
 
 void walk(
@@ -104,11 +104,20 @@ void walk(
     FindClose(search);
   }
 #endif
-  QDirIterator children(directory, QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
+  // Inspection starts at a potentially shared root. Deletion starts at an
+  // already verified batch and must validate every descendant, including partial files.
+  const bool cacheRoot = !paths && depth == 0;
+  const auto entries = cacheRoot ? QDir::Dirs : QDir::AllEntries;
+  QDirIterator children(directory, entries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
   while (children.hasNext()) {
     checkCancelled(cancelled);
     children.next();
     const auto child = children.fileInfo();
+    if (cacheRoot) {
+      if (!isManaged(directory, child.absoluteFilePath()))
+        continue;
+      ++usage.managedBatches;
+    }
     require(++usage.entries <= 100000, "file cache: more than 100000 entries; use a dedicated cache folder");
     require(!linked(child.absoluteFilePath()), "file cache: symlink or reparse point is not supported");
     if (child.isDir()) {
@@ -275,11 +284,6 @@ FileTransferCache::Usage FileTransferCache::inspect(const QString &root, const C
   if (!QFileInfo::exists(path))
     return usage;
   walk(path, usage, nullptr, cancelled);
-  const auto children = QDir(path).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
-  for (const auto &child : children) {
-    checkCancelled(cancelled);
-    usage.managedBatches += isManaged(path, child.absoluteFilePath()) ? 1 : 0;
-  }
   return usage;
 }
 

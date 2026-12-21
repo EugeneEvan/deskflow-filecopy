@@ -9,10 +9,15 @@
 #include "common/Settings.h"
 
 #include "gui/Logger.h"
+#include "gui/widgets/LogWidget.h"
 
+#include <QBuffer>
 #include <QDir>
 #include <QFile>
+#include <QPlainTextEdit>
 #include <QSignalSpy>
+#include <QTextBlock>
+#include <thread>
 
 using namespace deskflow::gui;
 
@@ -53,6 +58,60 @@ void LoggerTests::noNewLine()
   Logger::instance()->handleMessage(QtDebugMsg, "stub", "test");
   QCOMPARE(spy.count(), 0);
   QVERIFY(!newLineEmitted);
+}
+
+void LoggerTests::splitUtf8LogLine()
+{
+  const auto line = QStringLiteral("\u7ba1\u9053\u5df2\u7ed3\u675f\u3002\r\n");
+  auto bytes = QByteArray("INFO: ready\n") + line.toUtf8().first(2);
+  QBuffer channel(&bytes);
+  QVERIFY(channel.open(QIODevice::ReadOnly));
+  QCOMPARE(Logger::readProcessOutput(channel), QStringLiteral("INFO: ready\n"));
+  bytes += line.toUtf8().mid(2) + "last";
+  QCOMPARE(Logger::readProcessOutput(channel), line);
+  QCOMPARE(Logger::readProcessOutput(channel, true), QStringLiteral("last"));
+}
+
+void LoggerTests::layoutWarningIsDeferred()
+{
+  LogWidget widget;
+  auto *edit = widget.findChild<QPlainTextEdit *>();
+  QVERIFY(edit);
+  int changes = 0;
+  bool nested = false;
+  connect(edit, &QPlainTextEdit::textChanged, &widget, [&] {
+    if (++changes == 1) {
+      // Font fallback can log another warning during the original append.
+      Logger::instance()->handleMessage(QtWarningMsg, {}, "font warning");
+      nested = edit->toPlainText().contains("font warning");
+    }
+  });
+  widget.appendLine("core warning");
+  QCOMPARE(changes, 0);
+  QTRY_COMPARE(changes, 2);
+  QVERIFY(!nested);
+  QVERIFY(edit->toPlainText().startsWith("core warning\n"));
+  QVERIFY(edit->toPlainText().endsWith("WARNING: font warning"));
+}
+
+void LoggerTests::workerBurstIsBatchedAndBounded()
+{
+  LogWidget widget;
+  auto *edit = widget.findChild<QPlainTextEdit *>();
+  QVERIFY(edit);
+  QSignalSpy changes(edit, &QPlainTextEdit::textChanged);
+  const int limit = edit->maximumBlockCount();
+  QVERIFY(limit > 0);
+  std::thread worker([limit] {
+    for (int i = 0; i < limit + 10; ++i)
+      Q_EMIT Logger::instance()->newLine(QString::number(i));
+  });
+  worker.join();
+  QCOMPARE(changes.count(), 0);
+  QTRY_COMPARE(edit->document()->lastBlock().text(), QString::number(limit + 9));
+  QCOMPARE(edit->blockCount(), limit);
+  QCOMPARE(edit->document()->firstBlock().text(), QStringLiteral("10"));
+  QVERIFY(changes.count() < limit);
 }
 
 QTEST_MAIN(LoggerTests)

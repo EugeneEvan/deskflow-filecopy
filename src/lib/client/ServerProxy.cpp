@@ -18,7 +18,6 @@
 #include "deskflow/OptionTypes.h"
 #include "deskflow/ProtocolTypes.h"
 #include "deskflow/ProtocolUtil.h"
-#include "deskflow/StreamChunker.h"
 #include "io/IStream.h"
 
 #include <cstring>
@@ -30,7 +29,8 @@
 ServerProxy::ServerProxy(Client *client, deskflow::IStream *stream, IEventQueue *events)
     : m_client(client),
       m_stream(stream),
-      m_events(events)
+      m_events(events),
+      m_imageSend(events, this, stream)
 {
   assert(m_client != nullptr);
   assert(m_stream != nullptr);
@@ -375,14 +375,12 @@ bool ServerProxy::onGrabClipboard(ClipboardID id)
 
 void ServerProxy::onClipboardChanged(ClipboardID id, const IClipboard *clipboard)
 {
-  const auto generation = m_imageSend.begin(id);
   if (deskflow::filetransfer::containsFiles(clipboard)) {
+    m_imageSend.cancel(id);
     return;
   }
-  std::string data = IClipboard::marshall(clipboard, false);
   LOG_DEBUG("sending clipboard %d seqnum=%d", id, m_seqNum);
-
-  StreamChunker::sendClipboard(data, data.size(), id, m_seqNum, m_events, this, generation);
+  m_imageSend.queueClipboard(IClipboard::marshall(clipboard, false), id, m_seqNum);
 }
 
 void ServerProxy::flushCompressedMouse()

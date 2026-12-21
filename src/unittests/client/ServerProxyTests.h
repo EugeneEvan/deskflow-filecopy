@@ -38,6 +38,10 @@ private Q_SLOTS:
   void filePrefetchReadsClipboardOnce();
   void newCopyDiscardsQueuedImages_data();
   void newCopyDiscardsQueuedImages();
+  void largeClipboardYieldsToControlTraffic_data();
+  void largeClipboardYieldsToControlTraffic();
+  void cancelledClipboardCannotResumeAfterDrain();
+  void reconnectedProxyDiscardsOldQueuedImage();
   void remoteGrabRespectsClipboardSequence_data();
   void remoteGrabRespectsClipboardSequence();
   void remoteFileBeginSurvivesQueuedOwnership_data();

@@ -5,11 +5,13 @@
 #pragma once
 
 #include "deskflow/ClipboardTypes.h"
+#include "deskflow/StreamChunker.h"
 
 #include <QJsonObject>
 #include <functional>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 class IClipboard;
 class ClipboardChunk;
@@ -34,6 +36,14 @@ public:
   explicit SendTracker(Notify notifier = notify) : m_notify(std::move(notifier))
   {
   }
+  SendTracker(IEventQueue *events, void *target, const deskflow::IStream *stream)
+      : m_notify(notify),
+        m_events(events),
+        m_target(target),
+        m_stream(stream)
+  {
+  }
+  void queueClipboard(std::string data, ClipboardID id, uint32_t sequence);
   // Generations are local queue metadata; clipboard wire sequences remain unchanged.
   uint64_t begin(ClipboardID id);
   void cancel(ClipboardID id);
@@ -43,6 +53,13 @@ public:
 
 private:
   Notify m_notify;
+  IEventQueue *m_events = nullptr;
+  void *m_target = nullptr;
+  const deskflow::IStream *m_stream = nullptr;
+  // One receiver assembly buffer per connection. Never interleave IDs.
+  // Replacement cancels the previous job of the same ID before enqueuing.
+  std::vector<StreamChunker> m_pending;
+  size_t m_posted = 0;
   QJsonObject m_progress;
   uint64_t m_generations[kClipboardEnd] = {};
   ClipboardID m_progressClipboard = kClipboardClipboard;

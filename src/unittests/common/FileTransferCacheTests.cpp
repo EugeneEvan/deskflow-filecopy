@@ -69,6 +69,24 @@ class FileTransferCacheTests : public QObject
 {
   Q_OBJECT
 private Q_SLOTS:
+  void usageCountsOnlyManagedBatchesIncludingPartialFiles()
+  {
+    QTemporaryDir root;
+    const auto batch = FileTransferCache::createBatch(root.path());
+    QVERIFY(write(batch + "/files/received.bin", "12345"));
+    QVERIFY(write(batch + "/partial.tmp", "123"));
+    const auto markerBytes = QFileInfo(batch + "/.deskflow-filecopy-cache-v1").size();
+    QCOMPARE(quint64(markerBytes), FileTransferCache::batchMarkerBytes);
+    QVERIFY(write(root.filePath("unrelated.bin"), QByteArray(4096, 'x')));
+    const auto unmarked = root.filePath("batch-e0323340-d1a5-411b-8c6a-e8f33d17656f");
+    QVERIFY(QDir().mkdir(unmarked));
+    QVERIFY(write(unmarked + "/unmanaged.bin"));
+    const auto usage = FileTransferCache::inspect(root.path());
+    QCOMPARE(usage.managedBatches, 1U);
+    QCOMPARE(usage.bytes, quint64(markerBytes) + 8);
+    QVERIFY(QFileInfo::exists(unmarked + "/unmanaged.bin"));
+  }
+
   void cleanupPreservesLegacyUnrelatedAndClipboardPaths()
   {
     QTemporaryDir root;

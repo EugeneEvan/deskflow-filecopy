@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
  */
 #include "CacheStatusWidgetTests.h"
+#include "common/FileTransferCache.h"
 #include "common/Settings.h"
 #include "gui/widgets/CacheStatusWidget.h"
 
@@ -41,7 +42,10 @@ void CacheStatusWidgetTests::folderChangeDiscardsStaleScan()
   const auto second = m_temp.filePath("second");
   QVERIFY(QDir().mkpath(first));
   QVERIFY(QDir().mkpath(second));
-  QFile payload(QDir(second).filePath("payload"));
+  const auto batch = deskflow::FileTransferCache::createBatch(second);
+  const auto markerSize = QFileInfo(batch + "/.deskflow-filecopy-cache-v1").size();
+  QVERIFY(markerSize > 0);
+  QFile payload(batch + "/files/payload");
   QVERIFY(payload.open(QIODevice::WriteOnly));
   QCOMPARE(payload.write(QByteArray(2048, 'x')), qint64(2048));
   payload.close();
@@ -57,7 +61,7 @@ void CacheStatusWidgetTests::folderChangeDiscardsStaleScan()
   QVERIFY(folder);
   QVERIFY(summary);
   QTRY_COMPARE(folder->text(), QDir::toNativeSeparators(second));
-  QTRY_COMPARE(summary->text(), QString("%1 used / 7 GiB limit").arg(QLocale().formattedDataSize(2048)));
+  QTRY_COMPARE(summary->text(), QString("%1 used / 7 GiB limit").arg(QLocale().formattedDataSize(2048 + markerSize)));
 }
 
 void CacheStatusWidgetTests::invalidFolderShowsError()

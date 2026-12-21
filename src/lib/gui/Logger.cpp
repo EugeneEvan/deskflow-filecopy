@@ -9,6 +9,7 @@
 
 #include <QDateTime>
 #include <QDir>
+#include <QIODevice>
 #include <QMessageBox>
 #include <QTime>
 
@@ -48,6 +49,19 @@ QString printLine(FILE *out, const QString &type, const QString &message, const 
 #endif
 
   return logLine;
+}
+
+QString Logger::readProcessOutput(QIODevice &channel, bool finished)
+{
+  // A pipe read can end in the middle of a UTF-8 character. Leave partial
+  // lines in the channel's own buffer until the next read or process exit.
+  if (finished)
+    return QString::fromUtf8(channel.readAll());
+
+  QByteArray bytes;
+  while (channel.canReadLine())
+    bytes += channel.readLine();
+  return QString::fromUtf8(bytes);
 }
 
 void Logger::handleMessage(const QtMsgType type, const QString &fileLine, const QString &message)

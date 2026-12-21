@@ -14,6 +14,9 @@ private Q_SLOTS:
   void initTestCase();
   void newLine();
   void noNewLine();
+  void splitUtf8LogLine();
+  void layoutWarningIsDeferred();
+  void workerBurstIsBatchedAndBounded();
 
 private:
   inline static const QString m_settingsPath = QStringLiteral("tmp/test");

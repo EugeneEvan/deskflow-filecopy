@@ -14,6 +14,11 @@ create_test(
   SOURCE SettingsTests.cpp
   WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/common"
 )
+if(WIN32)
+  set_target_properties(SettingsTests PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/settings-test"
+  )
+endif()
 
 create_test(
   NAME LogLevelTests

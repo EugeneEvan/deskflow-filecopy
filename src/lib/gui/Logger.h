@@ -7,6 +7,9 @@
 #pragma once
 
 #include <QObject>
+#include <atomic>
+
+class QIODevice;
 
 namespace deskflow::gui {
 
@@ -21,6 +24,7 @@ public:
     return &m;
   }
 
+  static QString readProcessOutput(QIODevice &channel, bool finished = false);
   void handleMessage(const QtMsgType type, const QString &fileLine, const QString &message);
 
 Q_SIGNALS:
@@ -30,7 +34,7 @@ private:
   explicit Logger();
   ~Logger() override;
   void settingChanged(const QString &key);
-  bool m_guiDebug = false;
+  std::atomic_bool m_guiDebug{false};
 };
 
 } // namespace deskflow::gui

@@ -199,8 +199,9 @@ third-party notices supplied by the dependency packages are in third-party-licen
 Deskflow's licenses and OpenSSL linking exception are in LICENSE and LICENSES.
 Microsoft Visual C++ runtime DLLs are the matching x64 redistributable runtime;
 they remain subject to Microsoft's redistribution terms.
-Dependency source repositories and version information are recorded by vcpkg;
-see the repository's build instructions and vcpkg baseline to reproduce this build.
+See the build information published with this release for the toolchain and
+dependency versions. Source archives are available from https://download.qt.io/
+and https://openssl-library.org/source/.
 No third-party license is replaced by this notice.
 "@
 $files = @(Get-ChildItem -LiteralPath $payload -Recurse -File | Sort-Object FullName | ForEach-Object {

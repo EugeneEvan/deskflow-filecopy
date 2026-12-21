@@ -29,6 +29,7 @@ private Q_SLOTS:
   void imageStatusRejectsTruncatedPayload();
   void imagePublicationTracksWindowsSelectionAlias();
   void imageProgressDoesNotChangeClipboardWireData();
+  void binaryPayloadPreservesWireFormat();
   void imageSendWaitsForCurrentOutputToFlush();
   void imageSendRejectsNonThrowingWriteFailure();
   void imageSendDisconnectFailsOnlyPendingTransfer();

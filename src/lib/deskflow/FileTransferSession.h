@@ -9,6 +9,7 @@
 #include <QByteArray>
 #include <QStringList>
 
+#include <chrono>
 #include <cstddef>
 #include <functional>
 #include <memory>
@@ -77,7 +78,23 @@ public:
   static constexpr quint32 maxEntries = 10000;
   static constexpr quint64 maxManifestBytes = 8ULL * 1024 * 1024;
   static constexpr qsizetype maxEnvelopeBytes = 128 * 1024;
-  static constexpr std::size_t maxInFlightFrames = 8;
+  // At most 768 KiB of payload, below the peer's 32-frame receive queue.
+  static constexpr std::size_t maxInFlightFrames = 12;
+
+  class SendWindow
+  {
+  public:
+    std::size_t limit() const
+    {
+      return m_limit;
+    }
+    void acknowledge(quint32 seq, quint32 nextSequence, std::chrono::steady_clock::duration latency);
+
+  private:
+    std::size_t m_limit = 8;
+    std::size_t m_fastAcks = 0;
+    quint32 m_sampleFrom = 0;
+  };
 
 private:
   struct Impl;

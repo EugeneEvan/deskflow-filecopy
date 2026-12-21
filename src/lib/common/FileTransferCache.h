@@ -31,6 +31,7 @@ public:
     QStringList errors;
   };
   static constexpr quint64 gibibyte = 1024ULL * 1024 * 1024;
+  static constexpr quint64 batchMarkerBytes = 70; // v1 header, batch UUID and newlines
   static constexpr int defaultLimitGiB = 20;
   static constexpr int maxLimitGiB = 1024;
 

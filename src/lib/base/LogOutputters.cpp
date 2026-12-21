@@ -53,10 +53,11 @@ void ConsoleLogOutputter::close()
 bool ConsoleLogOutputter::write(LogLevel::Level level, const QString &msg)
 {
   using enum LogLevel::Level;
+  // Both redirected streams are UTF-8, independent of the Windows ANSI code page.
   if ((level >= Fatal) && (level <= Warning))
-    std::cerr << qPrintable(msg) << std::endl;
+    std::cerr << qUtf8Printable(msg) << std::endl;
   else
-    std::cout << qPrintable(msg) << std::endl;
+    std::cout << qUtf8Printable(msg) << std::endl;
   std::cout.flush();
   return true;
 }

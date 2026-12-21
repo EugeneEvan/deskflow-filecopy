@@ -10,9 +10,18 @@
 #include "io/IStream.h"
 #include <QJsonDocument>
 #include <QUuid>
+#include <atomic>
 
 namespace deskflow::clipboardimage {
 namespace {
+uint64_t nextSendGeneration()
+{
+  // A new connection can reuse a proxy address while its predecessor's
+  // events are still queued. Their generation must never match the new job.
+  static std::atomic<uint64_t> next{1};
+  return next.fetch_add(1, std::memory_order_relaxed);
+}
+
 QJsonObject makeStatus(quint64 total)
 {
   return {
@@ -89,6 +98,14 @@ void notify(QJsonObject status, const QString &state, const QString &error)
       QStringLiteral("fileTransfer"), QString::fromUtf8(QJsonDocument(status).toJson(QJsonDocument::Compact)), true
   );
 }
+
+void SendTracker::queueClipboard(std::string data, ClipboardID id, uint32_t sequence)
+{
+  const auto generation = begin(id);
+  m_pending.emplace_back(std::move(data), id, sequence, generation);
+  checkOutput(m_stream);
+}
+
 uint64_t SendTracker::begin(ClipboardID id)
 {
   cancel(id);
@@ -97,12 +114,18 @@ uint64_t SendTracker::begin(ClipboardID id)
 
 void SendTracker::cancel(ClipboardID id)
 {
-  ++m_generations[id];
-  if (m_progress.isEmpty() || m_progressClipboard != id)
-    return;
-  m_notify(m_progress, QStringLiteral("cancelled"), {});
-  m_progress = {};
-  m_endQueued = false;
+  m_generations[id] = nextSendGeneration();
+  if (!m_progress.isEmpty() && m_progressClipboard == id) {
+    m_notify(m_progress, QStringLiteral("cancelled"), {});
+    m_progress = {};
+    m_endQueued = false;
+  }
+  const bool active = !m_pending.empty() && m_pending.front().id() == id;
+  std::erase_if(m_pending, [id](const auto &job) { return job.id() == id; });
+  if (active) {
+    m_posted = 0;
+    checkOutput(m_stream);
+  }
 }
 
 void SendTracker::send(deskflow::IStream *stream, ClipboardChunk *chunk)
@@ -121,30 +144,44 @@ void SendTracker::send(deskflow::IStream *stream, ClipboardChunk *chunk)
     failed();
     throw;
   }
-  if (!chunk->imageProgress.isEmpty()) {
-    m_notify(m_progress, QStringLiteral("sending"), {});
-    checkOutput(stream);
+  if (!m_pending.empty()) {
+    --m_posted;
+    if (m_posted == 0 && m_pending.front().finished())
+      m_pending.erase(m_pending.begin());
   }
+  if (!chunk->imageProgress.isEmpty())
+    m_notify(m_progress, QStringLiteral("sending"), {});
+  checkOutput(stream);
 }
 
 void SendTracker::checkOutput(const deskflow::IStream *stream)
 {
-  if (m_progress.isEmpty())
+  if (m_progress.isEmpty() && m_pending.empty())
     return;
   const auto state = stream->outputState();
   if (state == deskflow::IStream::OutputState::Failed) {
     failed();
-  } else if (m_endQueued && state == deskflow::IStream::OutputState::Flushed) {
+    return;
+  }
+  if (state == deskflow::IStream::OutputState::Pending)
+    return;
+  if (m_endQueued && state == deskflow::IStream::OutputState::Flushed) {
     m_notify(m_progress, QStringLiteral("completed"), {});
     m_progress = {};
     m_endQueued = false;
   }
+  // A stale flush can arrive between posting and dispatch. Only one batch
+  // may own queue slots, including on transports with immediate writes.
+  if (m_posted == 0 && !m_pending.empty())
+    m_posted = m_pending.front().postNext(m_events, m_target);
 }
 
 void SendTracker::failed()
 {
   for (auto &generation : m_generations)
-    ++generation;
+    generation = nextSendGeneration();
+  m_pending.clear();
+  m_posted = 0;
   if (!m_progress.isEmpty())
     m_notify(m_progress, QStringLiteral("failed"), QStringLiteral("clipboardSendFailed"));
   m_progress = {};

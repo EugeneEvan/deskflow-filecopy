@@ -8,20 +8,28 @@
 
 #include <QObject>
 #include <QWidget>
+#include <memory>
 
 class QPlainTextEdit;
-class QTemporaryFile;
 
 class LogWidget : public QWidget
 {
   Q_OBJECT
 public:
   explicit LogWidget(QWidget *parent = nullptr);
+  ~LogWidget() override;
   void appendLine(const QString &msg);
   void findNext(const QString &text);
   void findPrevious(const QString &text);
   void scrollToBottom() const;
 
+Q_SIGNALS:
+  void linesAppended();
+
 private:
+  struct PendingLines;
+  void flushLines();
+
   QPlainTextEdit *m_textLog = nullptr;
+  std::shared_ptr<PendingLines> m_pending;
 };

@@ -379,7 +379,13 @@ void FileTransferSessionTests::senderBoundsWindowAndAcknowledgementAdvancesIt()
   QTemporaryDir source;
   QVERIFY(write(source.filePath("file"), QByteArray(1000000, 'x')));
   QList<QByteArray> envelopes;
-  FileTransferSession session({[&](const QByteArray &packet) { envelopes.push_back(packet); }, {}, {}}, source.path());
+  quint64 reportedBytes = 0;
+  FileTransferSession session(
+      {[&](const QByteArray &packet) { envelopes.push_back(packet); },
+       {},
+       [&](const auto &progress) { reportedBytes = progress.doneBytes; }},
+      source.path()
+  );
   session.startSend({source.filePath("file")});
   QVERIFY(spin([&] { return envelopes.size() >= 8; }, session, nullptr, 1000));
   QTest::qWait(150);
@@ -393,6 +399,36 @@ void FileTransferSessionTests::senderBoundsWindowAndAcknowledgementAdvancesIt()
   session.pump();
   QCOMPARE(envelopes.size(), 9);
   QCOMPARE(sequenceOf(envelopes[8]), 8U);
+  // Acknowledging Begin does not acknowledge the bytes already read ahead.
+  QCOMPARE(reportedBytes, 0ULL);
+  session.receive(acknowledgementOf(envelopes[1]));
+  session.receive(acknowledgementOf(envelopes[2]));
+  QVERIFY(spin([&] { return reportedBytes > 0; }, session));
+  QCOMPARE(reportedBytes, 64ULL * 1024);
+}
+
+void FileTransferSessionTests::senderExpandsBoundedWindowAndSlowsAfterDelayedAcknowledgements()
+{
+  using namespace std::chrono_literals;
+  FileTransferSession::SendWindow window;
+  QCOMPARE(window.limit(), 8U);
+  for (quint32 seq = 0; seq < 8; ++seq)
+    window.acknowledge(seq, seq + 8, 10ms);
+  QCOMPARE(window.limit(), 9U);
+  for (quint32 seq = 8; seq < 72; ++seq)
+    window.acknowledge(seq, seq + quint32(window.limit()), 10ms);
+  QCOMPARE(window.limit(), 12U);
+  for (quint32 seq = 72; seq < 84; ++seq)
+    window.acknowledge(seq, 84, 150ms);
+  QCOMPARE(window.limit(), 6U);
+  window.acknowledge(84, 90, 150ms);
+  QCOMPARE(window.limit(), 4U);
+  for (quint32 seq = 90; seq < 106; ++seq)
+    window.acknowledge(seq, seq + 4, 40ms);
+  QCOMPARE(window.limit(), 4U);
+  for (quint32 seq = 106; seq < 110; ++seq)
+    window.acknowledge(seq, seq + 4, 10ms);
+  QCOMPARE(window.limit(), 5U);
 }
 
 void FileTransferSessionTests::senderRejectsOutOfOrderAcknowledgement()
@@ -1182,7 +1218,11 @@ void FileTransferSessionTests::manySmallFilesAndLongPathsHaveAccurateCounts()
 void FileTransferSessionTests::configuredCacheQuotaRejectsBeforeCreatingBatch()
 {
   QTemporaryDir cache;
-  QVERIFY(write(cache.filePath("legacy-cache.bin"), QByteArray(1024, 'x')));
+  const auto batch = deskflow::FileTransferCache::createBatch(cache.path());
+  const auto partial = batch + "/files/partial.bin";
+  QVERIFY(write(partial, QByteArray(1024, 'x')));
+  const auto markerSize = QFileInfo(batch + "/.deskflow-filecopy-cache-v1").size();
+  QVERIFY(markerSize > 0);
   QString failure;
   bool published = false;
   FileTransferSession receiver(
@@ -1192,14 +1232,15 @@ void FileTransferSessionTests::configuredCacheQuotaRejectsBeforeCreatingBatch()
          if (update.state == State::Failed)
            failure = update.detail;
        }},
-      cache.path(), 2048
+      cache.path(), 2048 + quint64(markerSize)
   );
-  receiver.receive(beginWithSize(2048));
-  QVERIFY(spin([&] { return !failure.isEmpty(); }, receiver));
+  // The data alone fits exactly, but the next batch needs a marker too.
+  receiver.receive(beginWithSize(1024));
+  QVERIFY(spin([&] { return !failure.isEmpty(); }, receiver, nullptr, 3000));
   QVERIFY2(failure.contains("quota exceeded"), qPrintable(failure));
   QVERIFY(!published);
-  QVERIFY(QDir(cache.path()).entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty());
-  QCOMPARE(read(cache.filePath("legacy-cache.bin")), QByteArray(1024, 'x'));
+  QCOMPARE(QDir(cache.path()).entryList(QDir::Dirs | QDir::NoDotAndDotDot).size(), 1);
+  QCOMPARE(read(partial), QByteArray(1024, 'x'));
 }
 
 void FileTransferSessionTests::insufficientDiskSpaceOnSmallVolume()

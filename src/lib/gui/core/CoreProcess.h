@@ -122,8 +122,6 @@ Q_SIGNALS:
 
 private Q_SLOTS:
   void onProcessFinished(int exitCode, QProcess::ExitStatus);
-  void onProcessReadyReadStandardOutput();
-  void onProcessReadyReadStandardError();
   void onCoreIpcMessageReceived(const QString &command, const QString &args);
   void daemonIpcClientConnected();
 

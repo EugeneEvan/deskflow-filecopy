@@ -24,6 +24,10 @@ LogDock::LogDock(QWidget *parent)
 {
   connect(m_searchWidget, &SearchWidget::findNext, m_textLog, &LogWidget::findNext);
   connect(m_searchWidget, &SearchWidget::findPrevious, m_textLog, &LogWidget::findPrevious);
+  connect(m_textLog, &LogWidget::linesAppended, this, [this] {
+    if (auto *p = parentWidget(); p && p->isVisible() && !p->isMinimized() && !m_searchWidget->isExpanded())
+      m_textLog->scrollToBottom();
+  });
 
   const auto iconSize = QSize(fontMetrics().height() - 2, fontMetrics().height() - 2);
   const auto maxBtnSize = QSize(fontMetrics().height() + 2, fontMetrics().height() + 2);
@@ -66,9 +70,6 @@ LogDock::LogDock(QWidget *parent)
 void LogDock::appendLine(const QString &msg)
 {
   m_textLog->appendLine(msg);
-  if (auto p = static_cast<QWidget *>(parent()); p->isVisible() && !p->isMinimized() && !m_searchWidget->isExpanded()) {
-    m_textLog->scrollToBottom();
-  }
 }
 
 void LogDock::setFloating(bool floating)

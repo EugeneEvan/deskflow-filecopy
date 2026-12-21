@@ -8,15 +8,33 @@
 
 #include "deskflow/ClipboardTypes.h"
 
-#include <string_view>
+#include <QJsonObject>
+#include <string>
 
 class IEventQueue;
 
 class StreamChunker
 {
 public:
-  static void sendClipboard(
-      const std::string_view &data, size_t size, ClipboardID id, uint32_t sequence, IEventQueue *events,
-      void *eventTarget, uint64_t sendGeneration = 0
-  );
+  StreamChunker(std::string data, ClipboardID id, uint32_t sequence, uint64_t generation);
+
+  // Post one bounded batch. The caller waits for dispatch and nonblocking
+  // transport drain before requesting another batch.
+  size_t postNext(IEventQueue *events, void *eventTarget);
+  ClipboardID id() const
+  {
+    return m_id;
+  }
+  bool finished() const
+  {
+    return m_offset == m_data.size();
+  }
+
+private:
+  std::string m_data;
+  ClipboardID m_id;
+  uint32_t m_sequence;
+  uint64_t m_generation;
+  QJsonObject m_status;
+  size_t m_offset = 0;
 };

@@ -61,7 +61,7 @@ void writeString(const std::string *StringData, std::vector<uint8_t> &Buffer)
   const uint32_t len = (StringData != nullptr) ? (uint32_t)StringData->size() : 0;
   writeInt(len, sizeof(len), Buffer);
   if (len != 0) {
-    std::copy(StringData->begin(), StringData->end(), std::back_inserter(Buffer));
+    Buffer.insert(Buffer.end(), StringData->begin(), StringData->end());
   }
 }
 
@@ -116,6 +116,7 @@ void ProtocolUtil::vwritef(deskflow::IStream *stream, const char *fmt, uint32_t 
 
   // fill buffer
   std::vector<uint8_t> Buffer;
+  Buffer.reserve(size);
   writef(Buffer, fmt, args);
 
   try {

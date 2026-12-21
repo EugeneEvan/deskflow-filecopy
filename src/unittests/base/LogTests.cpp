@@ -81,6 +81,22 @@ void LogTests::printTestLogString()
   QCOMPARE(string, QString("INFO: %1").arg(longString));
 }
 
+void LogTests::consoleStreamsUseUtf8()
+{
+  const auto warning = QStringLiteral("QWindowsPipeWriter: write failed. (\u7ba1\u9053\u5df2\u7ed3\u675f\u3002)");
+  std::stringstream output;
+  std::stringstream errors;
+  auto *oldOut = std::cout.rdbuf(output.rdbuf());
+  auto *oldErr = std::cerr.rdbuf(errors.rdbuf());
+  m_log.print(nullptr, 0, LEVEL_INFO "%s", qUtf8Printable(warning));
+  m_log.print(nullptr, 0, LEVEL_ERR "%s", qUtf8Printable(warning));
+  std::cout.rdbuf(oldOut);
+  std::cerr.rdbuf(oldErr);
+
+  QCOMPARE(sanitizeBuffer(output), QStringLiteral("INFO: ") + warning);
+  QCOMPARE(sanitizeBuffer(errors), QStringLiteral("ERROR: ") + warning);
+}
+
 void LogTests::printLevelToHigh()
 {
   std::stringstream buffer;

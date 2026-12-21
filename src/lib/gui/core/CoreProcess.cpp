@@ -8,6 +8,7 @@
 #include "CoreProcess.h"
 
 #include "common/ExitCodes.h"
+#include "gui/Logger.h"
 #include "gui/ipc/CoreIpcClient.h"
 #include "gui/ipc/DaemonIpcClient.h"
 
@@ -279,20 +280,6 @@ void CoreProcess::manageFullControl(FullControlManager::Action action)
     stop(ProcessMode::Desktop);
   } else {
     m_fullControl.run(action);
-  }
-}
-
-void CoreProcess::onProcessReadyReadStandardOutput()
-{
-  if (m_process) {
-    handleLogLines(m_process->readAllStandardOutput());
-  }
-}
-
-void CoreProcess::onProcessReadyReadStandardError()
-{
-  if (m_process) {
-    handleLogLines(m_process->readAllStandardError());
   }
 }
 
@@ -571,15 +558,19 @@ void CoreProcess::start(std::optional<ProcessMode> processModeOption)
 
   if (processMode == ProcessMode::Desktop) {
     m_process = new QProcess(this);
+    const auto readLog = [this, process = m_process](QProcess::ProcessChannel channel, bool finished = false) {
+      process->setReadChannel(channel);
+      const auto text = Logger::readProcessOutput(*process, finished);
+      if (!text.isEmpty())
+        handleLogLines(text);
+    };
+    connect(m_process, &QProcess::readyReadStandardOutput, this, [readLog] { readLog(QProcess::StandardOutput); });
+    connect(m_process, &QProcess::readyReadStandardError, this, [readLog] { readLog(QProcess::StandardError); });
+    connect(m_process, &QProcess::finished, this, [readLog] {
+      readLog(QProcess::StandardOutput, true);
+      readLog(QProcess::StandardError, true);
+    });
     connect(m_process, &QProcess::finished, this, &CoreProcess::onProcessFinished, Qt::UniqueConnection);
-    connect(
-        m_process, &QProcess::readyReadStandardOutput, this, &CoreProcess::onProcessReadyReadStandardOutput,
-        Qt::UniqueConnection
-    );
-    connect(
-        m_process, &QProcess::readyReadStandardError, this, &CoreProcess::onProcessReadyReadStandardError,
-        Qt::UniqueConnection
-    );
   }
 
   QStringList args = {coreMode};

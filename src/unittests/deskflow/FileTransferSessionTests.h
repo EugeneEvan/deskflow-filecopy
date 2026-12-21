@@ -17,6 +17,7 @@ private Q_SLOTS:
   void reservedNameIsRejected();
   void duplicateNamesAreRejected();
   void senderBoundsWindowAndAcknowledgementAdvancesIt();
+  void senderExpandsBoundedWindowAndSlowsAfterDelayedAcknowledgements();
   void senderRejectsOutOfOrderAcknowledgement();
   void senderRejectsDuplicateAcknowledgement();
   void cancellationDuringPumpDiscardsQueuedFrames();

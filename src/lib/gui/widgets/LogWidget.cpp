@@ -11,12 +11,50 @@
 
 #include <QPlainTextEdit>
 #include <QScrollBar>
+#include <QStringList>
 #include <QVBoxLayout>
+#include <mutex>
 
-LogWidget::LogWidget(QWidget *parent) : QWidget{parent}, m_textLog{new QPlainTextEdit(this)}
+namespace {
+constexpr int kLogLimit = 10000;
+constexpr int kBatchSize = 128;
+} // namespace
+
+// A Qt warning can arrive on any thread, including from the font engine while
+// appending another line. Only queue data here, never touch the text document.
+struct LogWidget::PendingLines
+{
+  explicit PendingLines(LogWidget *widget) : target(widget)
+  {
+  }
+
+  void append(const QString &line)
+  {
+    std::scoped_lock lock(mutex);
+    if (!target)
+      return;
+    if (lines.size() == kLogLimit)
+      lines.removeFirst();
+    lines.append(line);
+    if (!scheduled) {
+      scheduled = true;
+      QMetaObject::invokeMethod(target, &LogWidget::flushLines, Qt::QueuedConnection);
+    }
+  }
+
+  std::mutex mutex;
+  LogWidget *target;
+  QStringList lines;
+  bool scheduled = false;
+};
+
+LogWidget::LogWidget(QWidget *parent)
+    : QWidget{parent},
+      m_textLog{new QPlainTextEdit(this)},
+      m_pending{std::make_shared<PendingLines>(this)}
 {
   m_textLog->setReadOnly(true);
-  m_textLog->setMaximumBlockCount(10000);
+  m_textLog->setMaximumBlockCount(kLogLimit);
   m_textLog->setLineWrapMode(QPlainTextEdit::NoWrap);
   m_textLog->setFont(fixedFont());
 
@@ -27,13 +65,41 @@ LogWidget::LogWidget(QWidget *parent) : QWidget{parent}, m_textLog{new QPlainTex
   setLayout(layout);
 
   connect(
-      deskflow::gui::Logger::instance(), &deskflow::gui::Logger::newLine, m_textLog, &QPlainTextEdit::appendPlainText
+      deskflow::gui::Logger::instance(), &deskflow::gui::Logger::newLine, this,
+      [pending = m_pending](const QString &line) { pending->append(line); }, Qt::DirectConnection
   );
+}
+
+LogWidget::~LogWidget()
+{
+  // A worker may still be inside the direct connection during teardown.
+  std::scoped_lock lock(m_pending->mutex);
+  m_pending->target = nullptr;
 }
 
 void LogWidget::appendLine(const QString &msg)
 {
-  m_textLog->appendPlainText(msg);
+  m_pending->append(msg);
+}
+
+void LogWidget::flushLines()
+{
+  QStringList batch;
+  {
+    std::scoped_lock lock(m_pending->mutex);
+    while (batch.size() < kBatchSize && !m_pending->lines.isEmpty())
+      batch.append(m_pending->lines.takeFirst());
+  }
+
+  // Keep the single wake-up claimed until layout and scrolling have finished.
+  m_textLog->appendPlainText(batch.join(QLatin1Char('\n')));
+  Q_EMIT linesAppended();
+
+  std::scoped_lock lock(m_pending->mutex);
+  if (m_pending->lines.isEmpty())
+    m_pending->scheduled = false;
+  else
+    QMetaObject::invokeMethod(this, &LogWidget::flushLines, Qt::QueuedConnection);
 }
 
 void LogWidget::findNext(const QString &text)

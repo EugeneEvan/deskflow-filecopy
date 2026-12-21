@@ -27,7 +27,6 @@
 #include "deskflow/ProtocolTypes.h"
 #include "deskflow/ProtocolUtil.h"
 #include "deskflow/Screen.h"
-#include "deskflow/StreamChunker.h"
 #include "deskflow/ipc/CoreIpc.h"
 #include "net/IDataSocket.h"
 #include "net/ISocketFactory.h"
@@ -39,6 +38,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 //
 // Client
@@ -450,7 +450,7 @@ void Client::sendClipboard(ClipboardID id, const Clipboard *snapshot)
     // save and send data if different or not yet sent
     if (!m_sentClipboard[id] || data != m_dataClipboard[id]) {
       m_sentClipboard[id] = true;
-      m_dataClipboard[id] = data;
+      m_dataClipboard[id] = std::move(data);
       m_server->onClipboardChanged(id, &clipboard);
     }
   }

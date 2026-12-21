@@ -6,6 +6,7 @@
 
 #include "SettingsTests.h"
 
+#include <QDir>
 #include <QFile>
 #include <QSignalSpy>
 
@@ -13,7 +14,19 @@ void SettingsTests::initTestCase()
 {
   QFile oldSettings(m_settingsFile);
   if (oldSettings.exists())
-    oldSettings.remove();
+    QVERIFY(oldSettings.remove());
+#ifdef Q_OS_WIN
+  // Bootstrap the singleton without loading the installed user's configuration.
+  // Remove only our own seed before exercising the non-portable Windows paths.
+  QFile seed(QDir(QCoreApplication::applicationDirPath()).filePath("settings/Deskflow.conf"));
+  QVERIFY(QDir().mkpath(QFileInfo(seed).absolutePath()));
+  QVERIFY(seed.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+  seed.close();
+  qputenv("XDG_STATE_HOME", QDir(m_settingsPathTemp).absolutePath().toUtf8());
+  Settings::setSettingsFile(m_settingsFile);
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  QVERIFY(seed.remove());
+#endif
 }
 
 void SettingsTests::setSettingsFile()

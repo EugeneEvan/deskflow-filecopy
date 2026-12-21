@@ -18,6 +18,7 @@ private Q_SLOTS:
   void printTestPrintLevel();
   void printTestWithArgs();
   void printTestLogString();
+  void consoleStreamsUseUtf8();
   void printLevelToHigh();
   void printInfoWithFileAndLine();
   void printErrWithFileAndLine();

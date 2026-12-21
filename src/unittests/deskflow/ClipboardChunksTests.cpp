@@ -392,6 +392,24 @@ void ClipboardChunksTests::imageStatusRejectsTruncatedPayload()
     );
 }
 
+void ClipboardChunksTests::binaryPayloadPreservesWireFormat()
+{
+  BufferWriteStream stream;
+  std::string payload(
+      "\0\xff"
+      "A",
+      3
+  );
+  ProtocolUtil::writef(&stream, "TEST%1i%s%4i", 1u, &payload, 0x12345678u);
+  QCOMPARE(
+      stream.str(), std::string(
+                        "TEST\x01\0\0\0\x03\0\xff"
+                        "A\x12\x34\x56\x78",
+                        16
+                    )
+  );
+}
+
 void ClipboardChunksTests::imageProgressDoesNotChangeClipboardWireData()
 {
   class CaptureQueue : public MockEventQueue
@@ -408,7 +426,11 @@ void ClipboardChunksTests::imageProgressDoesNotChangeClipboardWireData()
   clipboard.add(IClipboard::Format::Bitmap, std::string(600 * 1024, 'x'));
   clipboard.close();
   const auto data = clipboard.marshall(false);
-  StreamChunker::sendClipboard(data, data.size(), kClipboardClipboard, 7, &events, nullptr);
+  StreamChunker sender(data, kClipboardClipboard, 7, 0);
+  QCOMPARE(sender.postNext(&events, nullptr), size_t(2));
+  QVERIFY(!sender.finished());
+  QCOMPARE(sender.postNext(&events, nullptr), size_t(2));
+  QVERIFY(sender.finished());
   QCOMPARE(events.chunks.size(), size_t(4));
   const auto id = events.chunks.front()->imageProgress.value("id").toString();
   QVERIFY(!id.isEmpty());
@@ -455,9 +477,9 @@ void ClipboardChunksTests::newClipboardCancelsQueuedImage()
   oldImage.add(IClipboard::Format::Bitmap, std::string(600 * 1024, 'x'));
   oldImage.close();
   const auto oldData = oldImage.marshall(false);
-  StreamChunker::sendClipboard(
-      oldData, oldData.size(), 0, 7, &oldQueue, nullptr, capture.tracker.begin(0)
-  );
+  StreamChunker oldSender(oldData, 0, 7, capture.tracker.begin(0));
+  while (!oldSender.finished())
+    oldSender.postNext(&oldQueue, nullptr);
   const size_t alreadySent = partial ? 2 : 0;
   for (size_t index = 0; index < alreadySent; ++index)
     capture.tracker.send(&stream, oldQueue.chunks[index].get());
@@ -472,9 +494,8 @@ void ClipboardChunksTests::newClipboardCancelsQueuedImage()
     newImage.add(IClipboard::Format::Bitmap, "new-image");
     newImage.close();
     const auto newData = newImage.marshall(false);
-    StreamChunker::sendClipboard(
-        newData, newData.size(), 0, 7, &newQueue, nullptr, capture.tracker.begin(0)
-    );
+    StreamChunker newSender(newData, 0, 7, capture.tracker.begin(0));
+    newSender.postNext(&newQueue, nullptr);
   }
   // Deliberately dispatch the old events after the new ownership notification.
   for (size_t index = alreadySent; index < oldQueue.chunks.size(); ++index)

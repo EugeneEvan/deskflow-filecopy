@@ -7,14 +7,28 @@
 <p align="center">一套键鼠控制两台电脑，文件和文件夹也能跨电脑复制粘贴。</p>
 
 <p align="center">
-  <a href="https://github.com/EugeneEvan/deskflow-filecopy/releases/download/filecopy-v0.4.0/deskflow-filecopy-0.4.0-windows-x64-setup.exe"><strong>下载 Windows 安装包</strong></a>
-  · <a href="https://github.com/EugeneEvan/deskflow-filecopy/releases/tag/filecopy-v0.4.0">版本说明与便携包</a>
+  <a href="https://github.com/EugeneEvan/deskflow-filecopy/releases/download/filecopy-v0.5.0/deskflow-filecopy-0.5.0-windows-x64-setup.exe"><strong>下载 Windows 安装包</strong></a>
+  · <a href="https://github.com/EugeneEvan/deskflow-filecopy/releases/tag/filecopy-v0.5.0">版本说明与便携包</a>
+  · <a href="#推荐连接方式">推荐连接方式</a>
   · <a href="#快速上手">快速上手</a>
   · <a href="#常见问题">常见问题</a>
   · <a href="https://github.com/EugeneEvan/deskflow-filecopy/issues">反馈问题</a>
 </p>
 
 > 基于 [Deskflow](https://github.com/deskflow/deskflow) 二次开发的独立、非官方开源项目，保留上游键鼠共享能力，增加 Windows 文件互传与可选的完整控制组件。**文件复制目前仅支持 Windows ↔ Windows，提供 Windows x64 安装包。** 本项目不由 Deskflow 上游团队发布或背书。
+
+## 0.5.0 有哪些改进
+
+- **启动和重连**。修复中文系统警告乱码引发的日志窗口崩溃。界面将日志排队后分批显示。
+- **截图与网页图片**。每轮最多提交 512 KiB 图片数据，等待输出缓冲区排空后再继续。连续复制或重新连接时，旧连接的待发图片不会进入新连接。
+- **文件进度**。根据接收端确认动态调整同时在途的文件块数，按已确认的数据量显示发送进度。请等接收端显示就绪再粘贴。
+- **缓存占用**。只统计带有效标记的接收批次。安装目录中的程序和其他文件不再计入缓存配额，实际可用磁盘空间仍单独检查。
+
+## 推荐连接方式
+
+日常使用可以用一根网线直连两台 Windows 电脑，保留 Wi-Fi 上网。将两台电脑的以太网设在同一个独立网段，例如主控 `192.168.50.1`、副机 `192.168.50.2`，子网掩码均为 `255.255.255.0`，以太网默认网关留空。副机填写主控的以太网地址，并按下方步骤配对。示例网段应与现有网络错开。
+
+两台电脑也可以走允许设备互访的 Wi-Fi。部分校园网和访客网络会限制设备之间的访问，即使连上同一个热点也可能连接超时。
 
 ## 能做什么
 
@@ -26,7 +40,7 @@
 | 共享剪贴板 | 共享文字与支持的图片格式；大图片受独立的剪贴板大小限制 |
 | 传输进度 | 显示已传大小、文件数量、速度、预计剩余时间；支持取消 |
 | 缓存管理 | 可选缓存磁盘、设置容量、查看占用并清理已完成的接收批次 |
-| 管理员窗口 | 0.4.0 可选启用完整控制组件，支持管理员窗口和 UAC 安全桌面 |
+| 管理员窗口 | 可选启用完整控制组件，支持管理员窗口和 UAC 安全桌面 |
 | 日常使用 | 简体中文界面、当前连接 IP、托盘状态、登录后自动启动 |
 
 适合同时使用台式机和笔记本、在两台 Windows 电脑之间共享键鼠并传递资料的场景。电脑需要能够直接联网；本项目不提供公网中继、远程画面或云盘服务。
@@ -35,17 +49,17 @@
 
 | 版本 | 定位 | 适合谁 |
 |---|---|---|
-| **[0.4.0](https://github.com/EugeneEvan/deskflow-filecopy/releases/tag/filecopy-v0.4.0)** | **正式推荐版** | 新安装和日常使用；包含完整控制组件及双向文件剪贴板修复 |
-| [0.3.5](https://github.com/EugeneEvan/deskflow-filecopy/releases/tag/filecopy-v0.3.5) | 回退版本（保留原预发布标记） | 需要回退到未引入完整控制组件的桌面模式版本 |
+| **[0.5.0](https://github.com/EugeneEvan/deskflow-filecopy/releases/tag/filecopy-v0.5.0)** | **正式推荐版** | Windows 双机日常使用，修复日志窗口崩溃，改善大图和文件传输 |
+| [0.4.0](https://github.com/EugeneEvan/deskflow-filecopy/releases/tag/filecopy-v0.4.0) | 回退版本 | 如果新版本与当前环境不兼容，可用两端升级前的配置备份回退 |
 
 **一般使用者下载安装版；无需安装时选择便携版。两台电脑应使用同一版本。**
 
 | 下载内容 | 用途 |
 |---|---|
-| [Windows x64 安装版](https://github.com/EugeneEvan/deskflow-filecopy/releases/download/filecopy-v0.4.0/deskflow-filecopy-0.4.0-windows-x64-setup.exe) | 可选择安装目录，提供卸载入口 |
-| [Windows x64 便携版](https://github.com/EugeneEvan/deskflow-filecopy/releases/download/filecopy-v0.4.0/deskflow-filecopy-0.4.0-windows-x64-portable.zip) | 完整解压到可写的独立目录，运行其中的 <code>deskflow.exe</code> |
-| [SHA-256 校验清单](https://github.com/EugeneEvan/deskflow-filecopy/releases/download/filecopy-v0.4.0/deskflow-filecopy-0.4.0-SHA256SUMS.txt) | 核对安装包或 ZIP 是否完整 |
-| [构建信息](https://github.com/EugeneEvan/deskflow-filecopy/releases/download/filecopy-v0.4.0/deskflow-filecopy-0.4.0-BUILD-INFO.txt) | 查看对应源码提交、工具链及验证范围 |
+| [Windows x64 安装版](https://github.com/EugeneEvan/deskflow-filecopy/releases/download/filecopy-v0.5.0/deskflow-filecopy-0.5.0-windows-x64-setup.exe) | 可选择安装目录，提供卸载入口 |
+| [Windows x64 便携版](https://github.com/EugeneEvan/deskflow-filecopy/releases/download/filecopy-v0.5.0/deskflow-filecopy-0.5.0-windows-x64-portable.zip) | 完整解压到可写的独立目录，运行其中的 <code>deskflow.exe</code> |
+| [SHA-256 校验清单](https://github.com/EugeneEvan/deskflow-filecopy/releases/download/filecopy-v0.5.0/deskflow-filecopy-0.5.0-SHA256SUMS.txt) | 核对安装包或 ZIP 是否完整 |
+| [构建信息](https://github.com/EugeneEvan/deskflow-filecopy/releases/download/filecopy-v0.5.0/deskflow-filecopy-0.5.0-BUILD-INFO.txt) | 查看对应源码提交、工具链及验证范围 |
 
 安装到独立目录，例如 <code>D:\Apps\Deskflow FileCopy</code>，避免覆盖原版 Deskflow。便携包**不能只复制 EXE**，否则可能缺少 Qt DLL 或插件。当前社区构建未签名，Windows 可能显示“未知发布者”；请核对本仓库的下载来源和校验值。
 
@@ -55,7 +69,7 @@
 在下载目录打开 PowerShell：
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath ".\deskflow-filecopy-0.4.0-windows-x64-setup.exe"
+Get-FileHash -Algorithm SHA256 -LiteralPath ".\deskflow-filecopy-0.5.0-windows-x64-setup.exe"
 ```
 
 将输出的 Hash 与同一版本 SHA256SUMS.txt 中的安装包条目比较；ZIP 用同样方式校验。不要混用不同版本的清单。
@@ -110,7 +124,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath ".\deskflow-filecopy-0.4.0-windows-x
 
 当前源码会在复制图片后提前同步，无需等待鼠标跨屏。接收端绿勾表示图片已经可以粘贴到飞书、画图等支持图片的应用。需要保存为文件时，在接收端右键点击 Deskflow 托盘图标，选择 **将剪贴板图片保存为 PNG…**，然后选定目标文件夹。保存使用无损压缩，并保留剪贴板里的图片。跨机复制资源管理器中的实际文件仍按前面的文件传输流程操作。
 
-当前源码还支持完整控制模式下的文件代理自动重试：登录尚未就绪或代理意外退出时，文件复制会等待恢复，键鼠连接可继续使用；中断的文件需要重新复制。两端均需更新到包含这些改动的版本。这些改动尚未包含在上方的 0.4.0 正式安装包中。
+0.5.0 支持完整控制模式下的文件代理自动恢复。登录尚未就绪或代理意外退出时，键鼠连接可继续使用。等文件代理恢复后，请重新复制中断的文件。
 
 ## 缓存与磁盘空间
 
@@ -124,7 +138,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath ".\deskflow-filecopy-0.4.0-windows-x
 | 容量配额 | 默认 20 GiB，可设置为 1–1,024 GiB |
 | 生效方式 | 保存后重新连接，新的接收任务使用新位置和配额 |
 
-缓存目录不能使用网络路径、磁盘根目录或符号链接／目录联接。修改位置**不会迁移或删除旧缓存**。统计占用包括目录中的其他文件，请使用专用目录。
+缓存目录不能使用网络路径、磁盘根目录或符号链接／目录联接。修改位置**不会迁移或删除旧缓存**。容量按具有有效标记的缓存批次统计，包含批次内残留文件。磁盘剩余空间另行校验，建议使用专用目录。
 
 接收成功的文件**不会自动过期清理**。手动清理只处理带有本版本管理标记的缓存批次，并保留当前剪贴板引用的批次；正在接收时需稍后再试。旧版缓存和其他文件不会被清理工具删除。清理前应确认文件已粘贴到最终位置。
 
@@ -166,7 +180,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath ".\deskflow-filecopy-0.4.0-windows-x
 |---|---|
 | 普通模式升级 | 退出两端旧程序，使用同一新版安装包升级，重新启动连接；建议先备份安装目录下的 <code>settings</code> |
 | 已启用完整控制时升级 | 先在主窗口点击“停止”并完成管理员确认，退出应用并升级，再用新应用的高级设置“启用 / 更新组件”，核对连接 |
-| 回退到 0.3.5 | 先停用完整控制组件并备份设置，再退出 0.4.0；两端都换用 0.3.5，按桌面模式重新配置和连接 |
+| 回退到 0.4.0 | 两端先停用完整控制组件并备份设置，再退出应用，安装旧版并恢复相应配置。需要完整控制时重新启用组件 |
 | 卸载 | 先停用完整控制，再退出应用并使用卸载程序；确认接收文件已粘贴到最终目录后，自行处理保留的目录与缓存 |
 
 安装器会保留已有配置和当前用户的开机自启选择。回退并不等于保证旧版本能读取所有新配置，保留备份有助于恢复。停用完整控制会移除本组件服务；相关目录及用户文件保留。程序不会替你删除已经接收或粘贴到其他目录的资料。
@@ -231,9 +245,9 @@ Get-FileHash -Algorithm SHA256 -LiteralPath ".\deskflow-filecopy-0.4.0-windows-x
 </details>
 
 <details>
-<summary><strong>应用里显示的版本号为什么不是 0.4.0</strong></summary>
+<summary><strong>应用里显示的版本号为什么不是 0.5.0</strong></summary>
 
-0.4.0 是 FileCopy 的发行版本。底层 Deskflow 核心、协议和部分界面仍沿用上游版本体系；0.4.0 对应已发布核心为 <code>1.26.0.459+a8aefecb</code>，具体见同一 Release 的构建信息。
+0.5.0 是 FileCopy 的发行版本。底层核心沿用 Deskflow 的版本号，安装包对应的源码提交和核心版本可在本次 Release 的构建信息中核对。
 
 </details>
 
@@ -247,9 +261,9 @@ Get-FileHash -Algorithm SHA256 -LiteralPath ".\deskflow-filecopy-0.4.0-windows-x
 - 普通用户权限边界 7 项检查及服务停止、应用配置、启动重连验证。
 - 副机到主控的合成文字和 48×32 位图校验。
 
-这些是已有验收记录，**本次 README 整理没有重新执行软件测试**。其中不包含所有 Windows 版本、所有截图软件、全部触摸板驱动、多用户快速切换或长期压力场景；文件目标复制脚本验收也不等于本轮人工 Explorer Ctrl+V 验收。详见 [0.4.0 完整发布说明](https://github.com/EugeneEvan/deskflow-filecopy/releases/tag/filecopy-v0.4.0)。
+以上为 [0.4.0 历史验收记录](https://github.com/EugeneEvan/deskflow-filecopy/releases/tag/filecopy-v0.4.0)。0.5.0 的验证项目、测试环境和未覆盖范围见 [本次发布说明](https://github.com/EugeneEvan/deskflow-filecopy/releases/tag/filecopy-v0.5.0)。
 
-Releases 保留一个推荐版本，最多再保留一个回退版本。小修复会合并验证后集中发布，文档调整不新增安装包版本；旧发布以草稿归档，源码标签保留。当前推荐 0.4.0，回退版本为 0.3.5。
+推荐安装 0.5.0，保留 0.4.0 供回退。两台电脑建议安装相同版本。
 
 <details>
 <summary>开发者：Windows x64 源码构建与打包</summary>
@@ -258,6 +272,8 @@ Releases 保留一个推荐版本，最多再保留一个回退版本。小修�
 ## 从源码构建（Windows x64）
 
 需要支持 C++20 的 MSVC、Windows SDK、Git、CMake 3.24 或更高版本、Ninja 和 vcpkg。项目要求 Qt 6.7 或更高版本及 OpenSSL 3.0 或更高版本，具体由 [CMake 配置](CMakeLists.txt)和 [vcpkg 基线及依赖模板](cmake/vcpkg.json.in)定义。
+
+本次 Windows 发行包使用 Qt 6.12.1 MSVC 2022 x64 官方组件和 OpenSSL 3.5.10 共享库。下方为通用 vcpkg 构建方法，实际解析的依赖版本可能不同。若使用独立 SDK，在 MSVC 开发者终端中将 Qt 和 OpenSSL 的 `bin` 加到当前进程的 PATH，省略 vcpkg 工具链和三元组，传入 `-DVCPKG_QT=OFF`、`-DCMAKE_PREFIX_PATH=<Qt 安装目录>` 和 `-DOPENSSL_ROOT_DIR=<OpenSSL 安装目录>`。
 
 已验证工具组合：MSVC 14.44、Windows SDK 10.0.26100、CMake 4.4.3、Ninja 1.13.2、Qt 6.11.1、OpenSSL 3.6.4。
 
@@ -330,7 +346,7 @@ Windows CTest 配置会为测试注入 Qt DLL 和平台插件路径，避免缺�
   -Dumpbin D:\DevTools\MSVC\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64\dumpbin.exe `
   -Iscc D:\DevTools\InnoSetup\ISCC.exe `
   -OutputDirectory D:\Releases\deskflow-filecopy-0.4.0 `
-  -Version 0.4.0 `
+  -Version 0.5.0 `
   -ProjectUrl https://github.com/EugeneEvan/deskflow-filecopy
 ```
 

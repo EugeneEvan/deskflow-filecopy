@@ -21,6 +21,7 @@
 #include <QUuid>
 #include <QtEndian>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -239,6 +240,14 @@ struct FileTransferSession::Impl
   };
   struct Sender
   {
+    struct PendingFrame
+    {
+      quint32 sequence;
+      Type type;
+      qsizetype payloadSize;
+      Clock::time_point queued;
+    };
+
     QByteArray id;
     std::vector<Entry> entries;
     size_t index = 0;
@@ -249,8 +258,8 @@ struct FileTransferSession::Impl
     quint32 sequence = 0;
     quint32 filesDone = 0;
     quint32 filesTotal = 0;
-    QSet<quint32> pendingFileEnds;
-    std::deque<quint32> outstanding;
+    std::deque<PendingFrame> outstanding;
+    SendWindow window;
     enum class Phase
     {
       Begin,
@@ -262,6 +271,22 @@ struct FileTransferSession::Impl
     QFile file;
     QCryptographicHash hash{QCryptographicHash::Sha256};
     Clock::time_point touched = Clock::now();
+
+    void acknowledge(quint32 seq)
+    {
+      require(!outstanding.empty() && outstanding.front().sequence == seq, "file transfer: unexpected acknowledgement");
+      const auto frame = outstanding.front();
+      outstanding.pop_front();
+      touched = Clock::now();
+      if (frame.type == Type::FileEnd)
+        ++filesDone;
+      if (frame.type != Type::Data)
+        return;
+      done += frame.payloadSize;
+      // File opens and directory creation are not bulk transfer latency samples.
+      if (frame.payloadSize == chunkBytes)
+        window.acknowledge(seq, sequence, touched - frame.queued);
+    }
   };
   struct Receiver
   {
@@ -485,7 +510,7 @@ struct FileTransferSession::Impl
 
   bool canProduce() const
   {
-    return sender && sender->phase != Sender::Phase::Finished && sender->outstanding.size() < maxInFlightFrames &&
+    return sender && sender->phase != Sender::Phase::Finished && sender->outstanding.size() < sender->window.limit() &&
            !interrupted();
   }
 
@@ -549,16 +574,13 @@ struct FileTransferSession::Impl
         require(!body.isEmpty() && s.file.error() == QFileDevice::NoError, "file transfer: source read failed");
         s.hash.addData(body);
         s.offset += body.size();
-        s.done += body.size();
       }
     } else {
       return;
     }
     const auto sequence = s.sequence++;
-    if (type == Type::FileEnd)
-      s.pendingFileEnds.insert(sequence);
-    s.outstanding.push_back(sequence);
     s.touched = Clock::now();
+    s.outstanding.push_back({sequence, type, body.size(), s.touched});
     send(packet(type, s.id, sequence, body));
   }
 
@@ -603,14 +625,7 @@ struct FileTransferSession::Impl
       // An acknowledgement racing local cancellation is harmless.
       if (!sender || sender->id != id)
         return;
-      require(
-          !sender->outstanding.empty() && sender->outstanding.front() == sequence,
-          "file transfer: unexpected acknowledgement"
-      );
-      sender->outstanding.pop_front();
-      if (sender->pendingFileEnds.remove(sequence))
-        ++sender->filesDone;
-      sender->touched = Clock::now();
+      sender->acknowledge(sequence);
       if (sender->phase == Sender::Phase::Finished && sender->outstanding.empty()) {
         progress(State::Completed, sender->total, sender->total);
         sender.reset();
@@ -676,7 +691,9 @@ struct FileTransferSession::Impl
           storage.isValid() && storage.isReady() && !storage.isReadOnly(), "file transfer: cache disk is unavailable"
       );
       const auto usage = FileTransferCache::inspect(cacheRoot, [this] { return interrupted(); });
-      FileTransferCache::requireCapacity(usage.bytes, next->total, cacheLimitBytes, storage.bytesAvailable());
+      FileTransferCache::requireCapacity(
+          usage.bytes, next->total + FileTransferCache::batchMarkerBytes, cacheLimitBytes, storage.bytesAvailable()
+      );
       next->batchDirectory = FileTransferCache::createBatch(cacheRoot);
       next->directory = QDir(next->batchDirectory).filePath(QStringLiteral("files"));
     } else {
@@ -824,6 +841,23 @@ struct FileTransferSession::Impl
     wake.notify_one();
   }
 };
+
+void FileTransferSession::SendWindow::acknowledge(quint32 seq, quint32 nextSequence, Clock::duration latency)
+{
+  // A slow round should reduce the window once, not once for every outstanding frame.
+  if (seq < m_sampleFrom)
+    return;
+  if (latency >= std::chrono::milliseconds(75)) {
+    m_limit = (std::max)(std::size_t{4}, m_limit / 2);
+    m_sampleFrom = nextSequence;
+    m_fastAcks = 0;
+  } else if (latency > std::chrono::milliseconds(25)) {
+    m_fastAcks = 0;
+  } else if (m_limit < maxInFlightFrames && ++m_fastAcks == m_limit) {
+    ++m_limit;
+    m_fastAcks = 0;
+  }
+}
 
 FileTransferSession::FileTransferSession(Callbacks callbacks, QString cacheRoot, quint64 cacheLimitBytes)
     : m_impl(std::make_shared<Impl>(std::move(callbacks), std::move(cacheRoot), cacheLimitBytes))

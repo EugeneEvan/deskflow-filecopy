@@ -12,57 +12,41 @@
 #include "deskflow/ClipboardChunk.h"
 #include "deskflow/ClipboardImageStatus.h"
 
-static const size_t g_chunkSize = 512 * 1024; // 512kb
+#include <string_view>
+#include <utility>
 
-void StreamChunker::sendClipboard(
-    const std::string_view &data, size_t size, ClipboardID id, uint32_t sequence, IEventQueue *events, void *eventTarget,
-    uint64_t sendGeneration
-)
+StreamChunker::StreamChunker(std::string data, ClipboardID id, uint32_t sequence, uint64_t generation)
+    : m_data(std::move(data)),
+      m_id(id),
+      m_sequence(sequence),
+      m_generation(generation),
+      m_status(deskflow::clipboardimage::createStatus(m_id, m_data))
 {
-  const auto imageStatus = deskflow::clipboardimage::createStatus(id, data.substr(0, size));
-  // send first message (data size)
-  std::string dataSize = QString::number(size).toStdString();
-  ClipboardChunk *sizeMessage = ClipboardChunk::start(id, sequence, dataSize);
-  sizeMessage->imageProgress = imageStatus;
-  sizeMessage->sendGeneration = sendGeneration;
+}
 
-  events->addEvent(Event(EventTypes::ClipboardSending, eventTarget, sizeMessage));
+size_t StreamChunker::postNext(IEventQueue *events, void *eventTarget)
+{
+  constexpr size_t chunkSize = 512 * 1024;
+  size_t posted = 0;
+  auto post = [&](ClipboardChunk *chunk) {
+    chunk->sendGeneration = m_generation;
+    chunk->imageProgress = m_status;
+    events->addEvent(Event(EventTypes::ClipboardSending, eventTarget, chunk));
+    ++posted;
+  };
 
-  // send clipboard chunk with a fixed size
-  size_t sentLength = 0;
-  size_t chunkSize = g_chunkSize;
+  if (m_offset == 0)
+    post(ClipboardChunk::start(m_id, m_sequence, std::to_string(m_data.size())));
 
-  while (true) {
-    // make sure we don't read too much from the mock data.
-    if (sentLength + chunkSize > size) {
-      chunkSize = size - sentLength;
-    }
+  const auto bytes = std::string_view(m_data).substr(m_offset, chunkSize);
+  m_offset += bytes.size();
+  if (!m_status.isEmpty())
+    m_status.insert(QStringLiteral("received"), qint64(m_offset));
+  post(ClipboardChunk::data(m_id, m_sequence, bytes));
 
-    std::string chunk(data.substr(sentLength, chunkSize).data(), chunkSize);
-    ClipboardChunk *dataChunk = ClipboardChunk::data(id, sequence, chunk);
-    dataChunk->sendGeneration = sendGeneration;
-    if (!imageStatus.isEmpty()) {
-      dataChunk->imageProgress = imageStatus;
-      dataChunk->imageProgress.insert(QStringLiteral("received"), qint64(sentLength + chunkSize));
-    }
-
-    events->addEvent(Event(EventTypes::ClipboardSending, eventTarget, dataChunk));
-
-    sentLength += chunkSize;
-    if (sentLength == size) {
-      break;
-    }
+  if (finished()) {
+    post(ClipboardChunk::end(m_id, m_sequence));
+    LOG_DEBUG("queued clipboard size=%zu", m_data.size());
   }
-
-  // send last message
-  ClipboardChunk *end = ClipboardChunk::end(id, sequence);
-  end->sendGeneration = sendGeneration;
-  if (!imageStatus.isEmpty()) {
-    end->imageProgress = imageStatus;
-    end->imageProgress.insert(QStringLiteral("received"), qint64(size));
-  }
-
-  events->addEvent(Event(EventTypes::ClipboardSending, eventTarget, end));
-
-  LOG_DEBUG("sent clipboard size=%d", sentLength);
+  return posted;
 }
