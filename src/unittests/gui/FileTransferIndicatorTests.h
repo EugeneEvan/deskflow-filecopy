@@ -23,6 +23,9 @@ private Q_SLOTS:
   void disconnectedFailureRemainsUntilAcknowledged();
   void cancelledAndIdleRestoreBaseIcon();
   void hoverTextUsesSharedPresentationWithoutAnimationUpdates();
+#ifdef Q_OS_WIN
+  void stationaryTrayHoverTracksProgressAndCompletion();
+#endif
   void rendersCenteredSpinnerAtTraySizes();
   void terminalBadgesHaveDistinctColors();
 };

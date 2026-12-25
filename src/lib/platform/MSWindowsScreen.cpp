@@ -303,8 +303,8 @@ void MSWindowsScreen::leave()
   m_desks->leave(m_keyLayout);
 
   if (m_isPrimary) {
-    LOG_VERBOSE("centering cursor on leave: %+d, %+d", m_xCenter, m_yCenter);
-    warpCursor(m_xCenter, m_yCenter);
+    const auto anchor = m_desks->cursorAnchor();
+    warpCursor(anchor.x, anchor.y);
 
     // disable special key sequences on win95 family
     enableSpecialKeys(false);
@@ -1309,24 +1309,15 @@ bool MSWindowsScreen::onMouseButton(WPARAM wParam, LPARAM lParam)
   return true;
 }
 
-// here's how mouse movements are sent across the network to a client:
-//   1. deskflow checks the mouse position on server screen
-//   2. records the delta (current x,y minus last x,y)
-//   3. records the current x,y as "last" (so we can calc delta next time)
-//   4. on the server, puts the cursor back to the center of the screen
-//      - remember the cursor is hidden on the server at this point
-//      - this actually records the current x,y as "last" a second time (it
-//      seems)
-//   5. sends the delta movement to the client (could be +1,+1 or -1,+4 for
-//   example)
 bool MSWindowsScreen::onMouseMove(int32_t mx, int32_t my)
 {
-  // compute motion delta (relative to the last known
-  // mouse position)
-  int32_t x = mx - m_xCursor;
-  int32_t y = my - m_yCursor;
+  // While relaying, every low-level move is relative to the fixed local
+  // pointer, including moves queued before the preceding warp is processed.
+  const auto origin = m_isOnScreen ? POINT{m_xCursor, m_yCursor} : m_desks->cursorAnchor();
+  const int32_t x = mx - origin.x;
+  const int32_t y = my - origin.y;
 
-  LOG_VERBOSE("mouse move - motion delta: %+d=(%+d - %+d),%+d=(%+d - %+d)", x, mx, m_xCursor, y, my, m_yCursor);
+  LOG_VERBOSE("mouse move - motion delta: %+d,%+d", x, y);
 
   // ignore if the mouse didn't move or if message posted prior
   // to last mark change.
@@ -1334,25 +1325,15 @@ bool MSWindowsScreen::onMouseMove(int32_t mx, int32_t my)
     return true;
   }
 
-  // save position to compute delta of next motion
-  saveMousePosition(mx, my);
-
   if (m_isOnScreen) {
     // motion on primary screen
+    saveMousePosition(mx, my);
     sendEvent(EventTypes::PrimaryScreenMotionOnPrimary, MotionInfo::alloc(m_xCursor, m_yCursor));
   } else {
-    // the motion is on the secondary screen, so we warp mouse back to
-    // center on the server screen. if we don't do this, then the mouse
-    // will always try to return to the original entry point on the
-    // secondary screen.
-    LOG_VERBOSE("centering cursor on motion: %+d,%+d", m_xCenter, m_yCenter);
-    warpCursorNoFlush(m_xCenter, m_yCenter);
+    warpCursorNoFlush(origin.x, origin.y);
 
-    // examine the motion.  if it's about the distance
-    // from the center of the screen to an edge then
-    // it's probably a bogus motion that we want to
-    // ignore (see warpCursorNoFlush() for a further
-    // description).
+    // Keep the large-jump filter relative to screen size. Measuring from
+    // the parked pointer would reject normal motion toward the nearby edge.
     static int32_t bogusZoneSize = 10;
     if (-x + bogusZoneSize > m_xCenter - m_x || x + bogusZoneSize > m_x + m_w - m_xCenter ||
         -y + bogusZoneSize > m_yCenter - m_y || y + bogusZoneSize > m_y + m_h - m_yCenter) {
@@ -1419,8 +1400,8 @@ bool MSWindowsScreen::onDisplayChange()
   if (xOld != m_x || yOld != m_y || wOld != m_w || hOld != m_h) {
     if (m_isPrimary) {
       if (!m_isOnScreen) {
-        LOG_VERBOSE("centering cursor on display change: %+d, %+d", m_xCenter, m_yCenter);
-        warpCursor(m_xCenter, m_yCenter);
+        const auto anchor = m_desks->cursorAnchor();
+        warpCursor(anchor.x, anchor.y);
       }
 
       // tell hook about resize if on screen
@@ -1488,9 +1469,7 @@ void MSWindowsScreen::warpCursorNoFlush(int32_t x, int32_t y)
       // be an MS security feature). instead we can use fakeMouseMove, which
       // calls mouse_event. IMPORTANT: as of implementing this function, it has
       // an annoying side effect; instead of the mouse returning to the correct
-      // exit point, it returns to the center of the screen. this could have
-      // something to do with the center screen warping technique used (see
-      // comments for onMouseMove definition).
+      // exit point, it returns to the center of the screen.
       fakeMouseMove(x, y);
     }
   }

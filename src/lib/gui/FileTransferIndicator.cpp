@@ -10,11 +10,17 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QStringList>
+#include <QSystemTrayIcon>
 
 #include <algorithm>
 #include <cmath>
 
 #ifdef Q_OS_WIN
+#include <QGuiApplication>
+#include <QLabel>
+#include <QMenu>
+#include <QScreen>
+#include <QToolTip>
 #include <qt_windows.h>
 
 #include <ShObjIdl.h>
@@ -22,6 +28,116 @@
 
 namespace deskflow::gui {
 namespace {
+#ifdef Q_OS_WIN
+// Explorer can keep the text captured on hover even after NIM_MODIFY.
+// Use one passive window during a transfer, returning to the shell on leave.
+class TransferHover final : public QObject
+{
+public:
+  TransferHover(QSystemTrayIcon &tray, FileTransferIndicator &indicator, const std::function<QRect()> &hoveredIcon)
+      : QObject(&tray), m_tray(tray)
+  {
+    m_tip.setWindowFlags(
+        Qt::ToolTip | Qt::FramelessWindowHint | Qt::WindowTransparentForInput | Qt::WindowDoesNotAcceptFocus
+    );
+    m_tip.setAttribute(Qt::WA_ShowWithoutActivating);
+    m_tip.setTextFormat(Qt::PlainText);
+    m_tip.setFont(QToolTip::font());
+    m_tip.setPalette(QToolTip::palette());
+    m_tip.setBackgroundRole(QPalette::ToolTipBase);
+    m_tip.setForegroundRole(QPalette::ToolTipText);
+    m_tip.setFrameShape(QFrame::Box);
+    m_tip.setMargin(5);
+    m_timer.setInterval(100);
+    connect(&m_timer, &QTimer::timeout, this, [this, hoveredIcon] { sample(hoveredIcon()); });
+    connect(&tray, &QSystemTrayIcon::activated, this, [this] {
+      m_dismissed = true;
+      dismiss();
+    });
+    connect(&indicator, &FileTransferIndicator::toolTipChanged, this, [this, &indicator](const QString &text) {
+      m_text = text;
+      m_active = indicator.animationRunning();
+      if (!m_active && (!m_tip.isVisible() || indicator.visualState() == FileTransferIndicator::VisualState::Idle)) {
+        dismiss();
+        return;
+      }
+      if (!m_timer.isActive())
+        m_timer.start();
+      if (m_icon.isEmpty())
+        m_tray.setToolTip(m_text);
+      else if (m_tip.isVisible())
+        present();
+    });
+  }
+
+private:
+  void sample(const QRect &icon)
+  {
+    if (icon.isEmpty()) {
+      m_dismissed = false;
+      if (!m_icon.isEmpty())
+        dismiss();
+      return;
+    }
+    if (m_dismissed || (m_tray.contextMenu() && m_tray.contextMenu()->isVisible())) {
+      dismiss();
+      return;
+    }
+    // Require a second sample so passing across the taskbar doesn't flash a tip.
+    if (m_icon != icon) {
+      m_icon = icon;
+      m_tray.setToolTip({});
+      if (m_tip.isVisible())
+        present();
+      return;
+    }
+    if (!m_tip.isVisible())
+      present();
+  }
+
+  void present()
+  {
+    auto *screen = QGuiApplication::screenAt(m_icon.center());
+    if (!screen)
+      return;
+    const auto bounds = screen->geometry();
+    m_tip.setText(m_text);
+    m_tip.adjustSize();
+    // Keep the left edge steady as the speed and byte counts change width.
+    m_tip.setMinimumWidth(m_tip.width());
+    const int x = m_icon.center().x() - m_tip.width() / 2;
+    int y = m_icon.top() - m_tip.height() - 6;
+    if (y < bounds.top())
+      y = m_icon.bottom() + 6;
+    m_tip.move(qBound(bounds.left(), x, qMax(bounds.left(), bounds.right() - m_tip.width() + 1)), y);
+    if (!m_tip.isVisible())
+      m_tip.show();
+  }
+
+  void dismiss()
+  {
+    m_icon = {};
+    if (m_tip.isVisible()) {
+      m_tip.hide();
+      m_tip.setMinimumWidth(0);
+    }
+    m_tray.setToolTip(m_text);
+    if (!m_active) {
+      m_timer.stop();
+      m_dismissed = false;
+    }
+  }
+
+  QSystemTrayIcon &m_tray;
+  QTimer m_timer;
+  QLabel m_tip;
+  QRect m_icon;
+  QString m_text;
+  bool m_active = false;
+  bool m_dismissed = false;
+};
+#endif
+
 void paintBadge(QPainter &painter, const QRectF &bounds, bool failed)
 {
   painter.save();
@@ -96,6 +212,17 @@ FileTransferIndicator::~FileTransferIndicator()
   setWindowId(0);
 }
 
+void FileTransferIndicator::bindTrayIcon(QSystemTrayIcon &tray, const std::function<QRect()> &hoveredIcon)
+{
+  connect(this, &FileTransferIndicator::iconChanged, &tray, &QSystemTrayIcon::setIcon);
+#ifdef Q_OS_WIN
+  new TransferHover(tray, *this, hoveredIcon);
+#else
+  Q_UNUSED(hoveredIcon)
+  connect(this, &FileTransferIndicator::toolTipChanged, &tray, &QSystemTrayIcon::setToolTip);
+#endif
+}
+
 void FileTransferIndicator::apply(
     const FileTransferProgressModel::Status &status, const FileTransferProgressModel::Metrics &metrics,
     const QString &summary, const QString &detail
@@ -122,7 +249,8 @@ void FileTransferIndicator::apply(
   const int progress = state == VisualState::Ready || state == VisualState::Completed ? 1000
                        : state == VisualState::Transferring ? std::clamp(metrics.progress, 0, 999)
                                                             : 0;
-  const bool appearanceChanged = m_state != state || m_progress != progress;
+  const bool stateChanged = m_state != state;
+  const bool appearanceChanged = stateChanged || m_progress != progress;
   if (status.active() && (!m_animationClock.isValid() || m_status.id != status.id))
     m_animationClock.start();
   m_status = status;
@@ -145,7 +273,7 @@ void FileTransferIndicator::apply(
     updateIcon();
     updateTaskbar();
   }
-  updateToolTip();
+  updateToolTip(stateChanged);
 }
 
 void FileTransferIndicator::setBaseIcon(const QIcon &icon)
@@ -327,7 +455,7 @@ void FileTransferIndicator::updateIcon()
   Q_EMIT iconChanged(m_icon);
 }
 
-void FileTransferIndicator::updateToolTip()
+void FileTransferIndicator::updateToolTip(bool stateChanged)
 {
   QStringList lines;
   if (!m_connectionToolTip.isEmpty())
@@ -345,7 +473,8 @@ void FileTransferIndicator::updateToolTip()
   // Windows notification-area hover text is limited to 128 UTF-16 characters.
   if (text.size() > 127)
     text = text.left(126) + QChar(0x2026);
-  if (m_toolTip == text)
+  // An active and a terminal state may share the same (truncated) text.
+  if (!stateChanged && m_toolTip == text)
     return;
   m_toolTip = text;
   Q_EMIT toolTipChanged(m_toolTip);

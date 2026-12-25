@@ -7,8 +7,8 @@
 <p align="center">一套键鼠控制两台电脑，文件和文件夹也能跨电脑复制粘贴。</p>
 
 <p align="center">
-  <a href="https://github.com/EugeneEvan/deskflow-filecopy/releases/download/filecopy-v0.5.1/deskflow-filecopy-0.5.1-windows-x64-setup.exe"><strong>下载 Windows 安装包</strong></a>
-  · <a href="https://github.com/EugeneEvan/deskflow-filecopy/releases/tag/filecopy-v0.5.1">版本说明与便携包</a>
+  <a href="https://github.com/EugeneEvan/deskflow-filecopy/releases/download/filecopy-v0.5.2/deskflow-filecopy-0.5.2-windows-x64-setup.exe"><strong>下载 Windows 安装包</strong></a>
+  · <a href="https://github.com/EugeneEvan/deskflow-filecopy/releases/tag/filecopy-v0.5.2">版本说明与便携包</a>
   · <a href="#推荐连接方式">推荐连接方式</a>
   · <a href="#快速上手">快速上手</a>
   · <a href="#常见问题">常见问题</a>
@@ -17,13 +17,21 @@
 
 > 基于 [Deskflow](https://github.com/deskflow/deskflow) 二次开发的独立、非官方开源项目，保留上游键鼠共享能力，增加 Windows 文件互传与可选的完整控制组件。**文件复制目前仅支持 Windows ↔ Windows，提供 Windows x64 安装包。** 本项目不由 Deskflow 上游团队发布或背书。
 
-## 0.5.1 有哪些改进
+## 0.5.2 有哪些改进
+
+- **跨屏时主控不再闪出鼠标箭头**。从主控移到副机时，Windows 主控把本地指针隐藏在离开的位置。快速斜向移动或使用多显示器时，指针也无需跳到主屏中央。
+- **托盘里的传输进度实时刷新**。把鼠标停在右下角的 Deskflow 图标上，就能看到已传大小、总量和速度的变化。传输结束时提示会显示结果，无需把鼠标移开再移回来。
+
+<details>
+<summary>回顾 0.5.1 的改进</summary>
 
 - **大文件传输**。文件代理收到数据或确认后立即处理，减少等待下一轮轮询的时间。进度按约 150 毫秒的间隔更新，完成、取消和失败立即上报。
 - **连续复制**。新任务开始后，普通桌面模式会忽略旧任务排队中的剪贴板写入和进度，避免粘贴出上一个文件。
 - **缓存清理**。可以按天、周或月清理过期缓存，也可以关闭。手动清理也会先检查整个批次，遇到文件被占用或目录结构异常时保留该批次。
 - **Windows 托盘**。双击指针图标打开窗口，单击不执行操作。修复隐藏启动后第一次唤醒看不到窗口的问题，并补齐简体中文帮助。
 - **设置与重连**。只修改窗口选项、登录自启或缓存清理周期时保持连接。指定网卡还未就绪时，副机会释放本次绑定失败的套接字。
+
+</details>
 
 ## 推荐连接方式
 
@@ -50,17 +58,17 @@
 
 | 版本 | 定位 | 适合谁 |
 |---|---|---|
-| **[0.5.1](https://github.com/EugeneEvan/deskflow-filecopy/releases/tag/filecopy-v0.5.1)** | **正式推荐版** | Windows 双机日常使用，改善大文件传输、缓存清理和托盘操作 |
-| [0.5.0](https://github.com/EugeneEvan/deskflow-filecopy/releases/tag/filecopy-v0.5.0) | 回退版本 | 如遇兼容问题，请在两端恢复升级前的配置备份 |
+| **[0.5.2](https://github.com/EugeneEvan/deskflow-filecopy/releases/tag/filecopy-v0.5.2)** | **正式推荐版** | 修复主控跨屏时的指针闪烁，托盘悬停可查看实时进度 |
+| [0.5.1](https://github.com/EugeneEvan/deskflow-filecopy/releases/tag/filecopy-v0.5.1) | 回退版本 | 如遇兼容问题，请在两端恢复升级前的配置备份 |
 
 **一般使用者下载安装版；无需安装时选择便携版。两台电脑应使用同一版本。**
 
 | 下载内容 | 用途 |
 |---|---|
-| [Windows x64 安装版](https://github.com/EugeneEvan/deskflow-filecopy/releases/download/filecopy-v0.5.1/deskflow-filecopy-0.5.1-windows-x64-setup.exe) | 可选择安装目录，提供卸载入口 |
-| [Windows x64 便携版](https://github.com/EugeneEvan/deskflow-filecopy/releases/download/filecopy-v0.5.1/deskflow-filecopy-0.5.1-windows-x64-portable.zip) | 完整解压到可写的独立目录，运行其中的 <code>deskflow.exe</code> |
-| [SHA-256 校验清单](https://github.com/EugeneEvan/deskflow-filecopy/releases/download/filecopy-v0.5.1/deskflow-filecopy-0.5.1-SHA256SUMS.txt) | 核对安装包或 ZIP 是否完整 |
-| [构建信息](https://github.com/EugeneEvan/deskflow-filecopy/releases/download/filecopy-v0.5.1/deskflow-filecopy-0.5.1-BUILD-INFO.txt) | 查看对应源码提交、工具链及验证范围 |
+| [Windows x64 安装版](https://github.com/EugeneEvan/deskflow-filecopy/releases/download/filecopy-v0.5.2/deskflow-filecopy-0.5.2-windows-x64-setup.exe) | 可选择安装目录，提供卸载入口 |
+| [Windows x64 便携版](https://github.com/EugeneEvan/deskflow-filecopy/releases/download/filecopy-v0.5.2/deskflow-filecopy-0.5.2-windows-x64-portable.zip) | 完整解压到可写的独立目录，运行其中的 <code>deskflow.exe</code> |
+| [SHA-256 校验清单](https://github.com/EugeneEvan/deskflow-filecopy/releases/download/filecopy-v0.5.2/deskflow-filecopy-0.5.2-SHA256SUMS.txt) | 核对安装包或 ZIP 是否完整 |
+| [构建信息](https://github.com/EugeneEvan/deskflow-filecopy/releases/download/filecopy-v0.5.2/deskflow-filecopy-0.5.2-BUILD-INFO.txt) | 查看对应源码提交、工具链及验证范围 |
 
 安装到独立目录，例如 <code>D:\Apps\Deskflow FileCopy</code>，避免覆盖原版 Deskflow。便携包**不能只复制 EXE**，否则可能缺少 Qt DLL 或插件。当前社区构建未签名，Windows 可能显示“未知发布者”；请核对本仓库的下载来源和校验值。
 
@@ -70,7 +78,7 @@
 在下载目录打开 PowerShell：
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath ".\deskflow-filecopy-0.5.1-windows-x64-setup.exe"
+Get-FileHash -Algorithm SHA256 -LiteralPath ".\deskflow-filecopy-0.5.2-windows-x64-setup.exe"
 ```
 
 将输出的 Hash 与同一版本 SHA256SUMS.txt 中的安装包条目比较；ZIP 用同样方式校验。不要混用不同版本的清单。
@@ -147,7 +155,12 @@ Get-FileHash -Algorithm SHA256 -LiteralPath ".\deskflow-filecopy-0.5.1-windows-x
 
 ## 管理员窗口与 UAC
 
-普通桌面模式适合日常使用。需要操作副机的注册表编辑器、管理员 PowerShell 或 UAC 确认窗口时，在**需要被控制的电脑**启用完整控制组件：
+普通桌面模式适合日常使用。遇到管理员窗口影响键鼠操作时，按需要选择启用完整控制的电脑。
+
+- **主控**。如果管理员 PowerShell 在前台时不能跨屏，切回普通窗口就恢复，可在主控启用完整控制。主控需使用内置屏幕布局。
+- **副机**。如果需要从主控操作副机的注册表编辑器、管理员终端或 UAC 确认窗口，请在副机启用完整控制。
+
+在选定的电脑上按以下步骤操作。
 
 1. 先以普通模式成功连接两端，核对并信任 TLS 指纹。
 2. 保存连接、文件传输和缓存设置。
@@ -183,7 +196,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath ".\deskflow-filecopy-0.5.1-windows-x
 |---|---|
 | 普通模式升级 | 退出两端旧程序，使用同一新版安装包升级，重新启动连接；建议先备份安装目录下的 <code>settings</code> |
 | 已启用完整控制时升级 | 先在主窗口点击“停止”并完成管理员确认，退出应用并升级，再用新应用的高级设置“启用 / 更新组件”，核对连接 |
-| 回退到 0.5.0 | 两端先停用完整控制组件并备份设置，再退出应用，安装旧版并恢复相应配置。需要完整控制时重新启用组件 |
+| 回退到 0.5.1 | 两端先停用完整控制组件并备份设置，再退出应用，安装旧版并恢复相应配置。需要完整控制时重新启用组件 |
 | 卸载 | 先停用完整控制，再退出应用并使用卸载程序；确认接收文件已粘贴到最终目录后，自行处理保留的目录与缓存 |
 
 安装器会保留已有配置和当前用户的开机自启选择。回退并不等于保证旧版本能读取所有新配置，保留备份有助于恢复。停用完整控制会移除本组件服务；相关目录及用户文件保留。程序不会替你删除已经接收或粘贴到其他目录的资料。
@@ -256,7 +269,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath ".\deskflow-filecopy-0.5.1-windows-x
 
 ## 验证与发布节奏
 
-本页推荐安装 **0.5.1**，两台电脑建议使用同一版本。具体测试环境、双机传输结果和未覆盖范围见 [0.5.1 发布说明](https://github.com/EugeneEvan/deskflow-filecopy/releases/tag/filecopy-v0.5.1)。如需回退，请使用 [0.5.0](https://github.com/EugeneEvan/deskflow-filecopy/releases/tag/filecopy-v0.5.0)。
+本页推荐安装 **0.5.2**，两台电脑建议使用同一版本。本次跨屏实测、托盘测试和验证范围见 [0.5.2 发布说明](https://github.com/EugeneEvan/deskflow-filecopy/releases/tag/filecopy-v0.5.2)。如需回退，请使用 [0.5.1](https://github.com/EugeneEvan/deskflow-filecopy/releases/tag/filecopy-v0.5.1)。
 
 <details>
 <summary>开发者：Windows x64 源码构建与打包</summary>
@@ -338,8 +351,8 @@ Windows CTest 配置会为测试注入 Qt DLL 和平台插件路径，避免缺�
   -CrtDirectory D:\DevTools\MSVC\VC\Redist\MSVC\14.44.35112\x64\Microsoft.VC143.CRT `
   -Dumpbin D:\DevTools\MSVC\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64\dumpbin.exe `
   -Iscc D:\DevTools\InnoSetup\ISCC.exe `
-  -OutputDirectory D:\Releases\deskflow-filecopy-0.5.1 `
-  -Version 0.5.1 `
+  -OutputDirectory D:\Releases\deskflow-filecopy-0.5.2 `
+  -Version 0.5.2 `
   -ProjectUrl https://github.com/EugeneEvan/deskflow-filecopy
 ```
 

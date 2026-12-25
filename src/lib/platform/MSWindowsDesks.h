@@ -89,6 +89,9 @@ public:
   */
   void leave(HKL keyLayout);
 
+  //! Fixed origin used for mouse deltas and touchpad hit testing while away.
+  POINT cursorAnchor() const { return m_cursorAnchor; }
+
   //! Notify of options changes
   /*!
   Resets all options to their default values.
@@ -188,7 +191,7 @@ private:
     HDESK m_desk;
     HWND m_window;
     HWND m_foregroundWindow;
-    bool m_lowLevel;
+    bool m_lowLevel = false;
     bool m_hasRelativeRestorePosition = false;
     int32_t m_relativeRestoreX = 0;
     int32_t m_relativeRestoreY = 0;
@@ -210,6 +213,8 @@ private:
   bool restoreRelativeCursorPosition(Desk *desk) const;
   void deskEnter(Desk *desk);
   void deskLeave(Desk *desk, HKL keyLayout);
+  POINT deskCursorPos() const;
+  void positionPrimaryWindow(Desk *desk);
   void deskThread(const void *vdesk);
 
   // desk switch checking and handling
@@ -256,6 +261,7 @@ private:
   int32_t m_h = 0;
   int32_t m_xCenter = 0;
   int32_t m_yCenter = 0;
+  POINT m_cursorAnchor{};
 
   // true if system appears to have multiple monitors
   bool m_multimon = false;

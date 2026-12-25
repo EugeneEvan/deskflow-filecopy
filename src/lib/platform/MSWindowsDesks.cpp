@@ -80,6 +80,8 @@
 #define DESKFLOW_MSG_FAKE_REL_MOVE DESKFLOW_HOOK_LAST_MSG + 11
 // enable; <unused>
 #define DESKFLOW_MSG_FAKE_INPUT DESKFLOW_HOOK_LAST_MSG + 12
+// Refresh the parked pointer after the virtual screen changes.
+#define DESKFLOW_MSG_REPOSITION DESKFLOW_HOOK_LAST_MSG + 13
 
 static void send_keyboard_input(WORD wVk, WORD wScan, DWORD dwFlags)
 {
@@ -215,6 +217,9 @@ void MSWindowsDesks::setShape(
   m_xCenter = xCenter;
   m_yCenter = yCenter;
   m_multimon = isMultimon;
+  if (m_isPrimary && !m_isOnScreen) {
+    sendMessage(DESKFLOW_MSG_REPOSITION, 0, 0);
+  }
 }
 
 void MSWindowsDesks::installScreensaverHooks(bool install)
@@ -566,6 +571,31 @@ void MSWindowsDesks::deskEnter(Desk *desk)
   desk->m_foregroundWindow = nullptr;
 }
 
+POINT MSWindowsDesks::deskCursorPos() const
+{
+  POINT pos{};
+  if (!GetCursorPos(&pos))
+    return {m_xCenter, m_yCenter};
+  return pos;
+}
+
+void MSWindowsDesks::positionPrimaryWindow(Desk *desk)
+{
+  if (desk->m_lowLevel) {
+    // The hook consumes local motion. Keep the hider and the motion origin at
+    // the same point, even on a monitor with negative desktop coordinates.
+    // Moving this window to the center can expose the previous window's arrow.
+    m_cursorAnchor = deskCursorPos();
+    SetWindowPos(
+        desk->m_window, HWND_TOPMOST, m_cursorAnchor.x, m_cursorAnchor.y, 1, 1, SWP_NOACTIVATE | SWP_SHOWWINDOW
+    );
+  } else {
+    // Regular hooks allow local motion between events. Cover all monitors.
+    m_cursorAnchor = {m_xCenter, m_yCenter};
+    SetWindowPos(desk->m_window, HWND_TOP, m_x, m_y, m_w, m_h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+  }
+}
+
 void MSWindowsDesks::deskLeave(Desk *desk, HKL keyLayout)
 {
   if (!m_isPrimary && m_relativeMouseMoves) {
@@ -575,31 +605,10 @@ void MSWindowsDesks::deskLeave(Desk *desk, HKL keyLayout)
   setCursorVisibility(false);
 
   if (m_isPrimary) {
-    // map a window to hide the cursor and to use whatever keyboard
-    // layout we choose rather than the keyboard layout of the last
-    // active window.
-    int x, y, w, h;
-    if (desk->m_lowLevel) {
-      // with a low level hook the cursor will never budge so
-      // just a 1x1 window is sufficient.
-      x = m_xCenter;
-      y = m_yCenter;
-      w = 1;
-      h = 1;
-    } else {
-      // with regular hooks the cursor will jitter as it's moved
-      // by the user then back to the center by us.  to be sure
-      // we never lose it, cover all the monitors with the window.
-      x = m_x;
-      y = m_y;
-      w = m_w;
-      h = m_h;
-    }
-    // Precision touchpad scrolling targets the window under the cursor. Keep
-    // the 1x1 low-level hook window above applications while sharing input;
-    // deskEnter hides it and removes the topmost state with HWND_BOTTOM.
-    const auto insertAfter = desk->m_lowLevel ? HWND_TOPMOST : HWND_TOP;
-    SetWindowPos(desk->m_window, insertAfter, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    // Hit testing skips disabled windows, including precision touchpad gestures.
+    if (desk->m_lowLevel)
+      EnableWindow(desk->m_window, TRUE);
+    positionPrimaryWindow(desk);
 
     // switch to requested keyboard layout
     ActivateKeyboardLayout(keyLayout, 0);
@@ -618,12 +627,8 @@ void MSWindowsDesks::deskLeave(Desk *desk, HKL keyLayout)
     // unshifted, regardless of the shift key state.  interestingly
     // we do see the shift key go down and up.
     //
-    // note that we must enable the window to activate it and we
-    // need to disable the window on deskEnter.
+    // The low-level window is already enabled above. Disable it on deskEnter.
     else {
-      // Hit testing skips disabled windows. Keep receiving touchpad gestures
-      // even when the user asks us to leave the existing foreground unchanged.
-      EnableWindow(desk->m_window, TRUE);
       desk->m_foregroundWindow = getForegroundWindow();
       if (desk->m_foregroundWindow != nullptr) {
         SetActiveWindow(desk->m_window);
@@ -765,14 +770,13 @@ void MSWindowsDesks::deskThread(const void *vdesk)
       }
       break;
 
-    case DESKFLOW_MSG_CURSOR_POS: {
-      POINT *pos = reinterpret_cast<POINT *>(msg.wParam);
-      if (!GetCursorPos(pos)) {
-        pos->x = m_xCenter;
-        pos->y = m_yCenter;
-      }
+    case DESKFLOW_MSG_CURSOR_POS:
+      *reinterpret_cast<POINT *>(msg.wParam) = deskCursorPos();
       break;
-    }
+
+    case DESKFLOW_MSG_REPOSITION:
+      positionPrimaryWindow(desk);
+      break;
 
     case DESKFLOW_MSG_SYNC_KEYS:
       m_updateKeys->run();

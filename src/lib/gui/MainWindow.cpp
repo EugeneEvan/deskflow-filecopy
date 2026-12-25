@@ -41,6 +41,7 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QCloseEvent>
+#include <QCursor>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QFileDialog>
@@ -397,8 +398,10 @@ void MainWindow::connectSlots()
       &m_coreProcess, &CoreProcess::fileTransferStatusChanged, m_fileTransferWidget, &FileTransferWidget::setStatus
   );
   connect(m_fileTransferWidget, &FileTransferWidget::cancelRequested, &m_coreProcess, &CoreProcess::cancelFileTransfer);
-  connect(m_transferIndicator, &FileTransferIndicator::iconChanged, m_trayIcon, &QSystemTrayIcon::setIcon);
-  connect(m_transferIndicator, &FileTransferIndicator::toolTipChanged, m_trayIcon, &QSystemTrayIcon::setToolTip);
+  m_transferIndicator->bindTrayIcon(*m_trayIcon, [this] {
+    const auto icon = m_trayIcon->geometry();
+    return icon.contains(QCursor::pos()) ? icon : QRect();
+  });
   connect(m_fileTransferWidget, &FileTransferWidget::presentationChanged, this, &MainWindow::updateTransferIndicator);
   connect(
       &m_coreProcess, &CoreProcess::fileTransferAvailabilityChanged, m_fileTransferWidget,
@@ -1255,7 +1258,7 @@ void MainWindow::updateTransferIndicator()
   }
   auto detail = m_fileTransferWidget->detailText();
   if (status.transferring() && !status.awaitingCompletion() && status.bytesTotal > 0) {
-    detail = tr("%1% transferred").arg(metrics.progress / 10);
+    detail = m_fileTransferWidget->transferSizeText();
     if (metrics.bytesPerSecond)
       detail +=
           QStringLiteral(" · %1/s").arg(QLocale().formattedDataSize(static_cast<qint64>(*metrics.bytesPerSecond)));

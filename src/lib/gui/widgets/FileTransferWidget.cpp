@@ -169,6 +169,11 @@ QString FileTransferWidget::statusText() const
   return m_statusLabel->text();
 }
 
+QString FileTransferWidget::transferSizeText() const
+{
+  return m_bytesLabel->text();
+}
+
 QString FileTransferWidget::detailText() const
 {
   return m_detailLabel->text();

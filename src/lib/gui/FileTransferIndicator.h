@@ -14,7 +14,10 @@
 #include <QTimer>
 #include <QtGui/qwindowdefs.h>
 
+#include <functional>
 #include <memory>
+
+class QSystemTrayIcon;
 
 namespace deskflow::gui {
 
@@ -45,6 +48,8 @@ public:
   explicit FileTransferIndicator(QObject *parent = nullptr);
   ~FileTransferIndicator() override;
 
+  void bindTrayIcon(QSystemTrayIcon &tray, const std::function<QRect()> &hoveredIcon);
+
   void apply(
       const FileTransferProgressModel::Status &status, const FileTransferProgressModel::Metrics &metrics,
       const QString &summary, const QString &detail
@@ -74,7 +79,7 @@ Q_SIGNALS:
 private:
   struct NativeTaskbar;
   void updateIcon();
-  void updateToolTip();
+  void updateToolTip(bool stateChanged = false);
   void updateTaskbar();
 
   QTimer m_timer;

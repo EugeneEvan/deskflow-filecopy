@@ -7,6 +7,9 @@
 #include "gui/FileTransferIndicator.h"
 #include "gui/TrayActivation.h"
 
+#include <QApplication>
+#include <QLabel>
+#include <QScreen>
 #include <QPainter>
 #include <QSignalSpy>
 #include <QWidget>
@@ -273,6 +276,91 @@ void FileTransferIndicatorTests::hoverTextUsesSharedPresentationWithoutAnimation
   indicator.clear();
   QCOMPARE(indicator.toolTip(), QStringLiteral("Deskflow FileCopy\nConnected"));
 }
+
+#ifdef Q_OS_WIN
+void FileTransferIndicatorTests::stationaryTrayHoverTracksProgressAndCompletion()
+{
+  QSystemTrayIcon tray;
+  FileTransferIndicator indicator;
+  int samples = 0;
+  bool hovering = true;
+  const auto screen = QGuiApplication::primaryScreen()->geometry();
+  const QRect icon(screen.bottomRight() - QPoint(24, 24), QSize(20, 20));
+  indicator.bindTrayIcon(tray, [&] {
+    ++samples;
+    return hovering ? icon : QRect();
+  });
+  const auto visibleTip = []() -> QLabel * {
+    for (auto *widget : QApplication::topLevelWidgets()) {
+      if (widget->isVisible() && widget->windowType() == Qt::ToolTip)
+        return qobject_cast<QLabel *>(widget);
+    }
+    return nullptr;
+  };
+
+  indicator.setConnectionToolTip("Deskflow FileCopy\nConnected");
+  QCOMPARE(tray.toolTip(), indicator.toolTip());
+  QCOMPARE(samples, 0);
+  apply(indicator, "sending", 2500);
+  QTRY_VERIFY_WITH_TIMEOUT(visibleTip(), 1000);
+  auto *tip = visibleTip();
+  QVERIFY(tip->text().contains("25%"));
+  QVERIFY(tray.toolTip().isEmpty());
+  QVERIFY(tip->windowFlags().testFlag(Qt::WindowDoesNotAcceptFocus));
+  QVERIFY(tip->windowFlags().testFlag(Qt::WindowTransparentForInput));
+  QVERIFY2(screen.contains(tip->geometry()), qPrintable(QDebug::toString(tip->geometry())));
+  QVERIFY(!tip->geometry().intersects(icon));
+  if (QGuiApplication::platformName() == "windows") {
+    const auto handle = reinterpret_cast<HWND>(tip->winId());
+    QVERIFY(IsWindowVisible(handle));
+    QVERIFY(GetForegroundWindow() != handle);
+  }
+  apply(indicator, "sending", 7800);
+  QCOMPARE(visibleTip(), tip);
+  QVERIFY(tip->text().contains("78%"));
+  QVERIFY(!tip->text().contains("25%"));
+  apply(indicator, "sending", 10000);
+  QCOMPARE(visibleTip(), tip);
+  QVERIFY(!tip->text().contains('%'));
+  apply(indicator, "completed", 10000);
+  QCOMPARE(visibleTip(), tip);
+  QCOMPARE(tip->text(), indicator.toolTip());
+  QVERIFY(!tip->text().contains("78%"));
+  hovering = false;
+  QTRY_VERIFY_WITH_TIMEOUT(!visibleTip(), 500);
+  QCOMPARE(tray.toolTip(), indicator.toolTip());
+  const auto idleSamples = samples;
+  QTest::qWait(240);
+  QCOMPARE(samples, idleSamples);
+
+  hovering = true;
+  apply(indicator, "receiving", 3100);
+  QTRY_VERIFY_WITH_TIMEOUT(visibleTip(), 1000);
+  QVERIFY(visibleTip()->text().contains("31%"));
+  tray.activated(QSystemTrayIcon::Context);
+  QVERIFY(!visibleTip());
+  hovering = false;
+  const auto previous = samples;
+  QTRY_VERIFY_WITH_TIMEOUT(samples > previous, 500);
+  QCOMPARE(tray.toolTip(), indicator.toolTip());
+  hovering = true;
+  QTRY_VERIFY_WITH_TIMEOUT(visibleTip(), 1000);
+  apply(indicator, "failed");
+  QVERIFY(visibleTip());
+  QCOMPARE(visibleTip()->text(), indicator.toolTip());
+  QVERIFY(!visibleTip()->text().contains("31%"));
+  indicator.acknowledgeFailure();
+  QVERIFY(!visibleTip());
+  QCOMPARE(tray.toolTip(), QStringLiteral("Deskflow FileCopy\nConnected"));
+  apply(indicator, "receiving", 9000);
+  QTRY_VERIFY_WITH_TIMEOUT(visibleTip(), 1000);
+  apply(indicator, "ready", 10000);
+  QVERIFY(visibleTip());
+  QCOMPARE(visibleTip()->text(), indicator.toolTip());
+  indicator.clipboardChanged();
+  QVERIFY(!visibleTip());
+}
+#endif
 
 void FileTransferIndicatorTests::rendersCenteredSpinnerAtTraySizes()
 {

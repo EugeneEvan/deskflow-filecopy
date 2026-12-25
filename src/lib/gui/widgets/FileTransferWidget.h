@@ -34,6 +34,7 @@ public:
   const FileTransferProgressModel::Status &transferStatus() const;
   FileTransferProgressModel::Metrics transferMetrics() const;
   QString statusText() const;
+  QString transferSizeText() const;
   QString detailText() const;
   bool runtimeUnavailable() const;
   bool interrupted() const
